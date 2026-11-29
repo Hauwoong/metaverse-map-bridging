@@ -29,7 +29,11 @@ say() { echo "[$(ts)] $*" | tee -a "$LOG"; }
 say "================ v3 3DGS 학습 시작 ================"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | tee -a "$LOG"
 
-for S in A B; do
+# 인자로 장면을 고를 수 있다 (예: `v3_3dgs_학습.sh B`). 없으면 A B 둘 다.
+# 🔴 WSL VM 이 꺼지면(PC 절전·유휴 종료) setsid 로 떼어 놓은 학습도 같이 죽는다 —
+#    11/29 B 가 10k 스텝에서 이렇게 죽었다. 긴 학습 전에는 절전을 끌 것.
+for S in "${@:-A B}"; do
+  for S in $S; do
   D="$DL/${SCENE[$S]}"
   N=$(ls "$D/images_4" | wc -l)
   OUT="$RUN/G_$S/splatfacto/run1"
@@ -64,6 +68,7 @@ for S in A B; do
     tail -25 "$LOG"
     exit $RC
   fi
+  done
 done
 
 echo "" | tee -a "$LOG"
