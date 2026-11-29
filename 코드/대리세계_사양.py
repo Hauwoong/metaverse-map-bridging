@@ -1,0 +1,193 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""v3 ④ 대리 세계 사양 — 환경 필드 하나에서 Unity 가 그대로 짓는 3D 세계의 사양(JSON)을 만든다.
+
+Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWorldBuilder.cs`).
+세계를 정하는 숫자는 모두 여기서 나오므로, 키프레임·평가·Unity 시연이 같은 세계를 본다.
+
+담는 것
+  terrain   높이맵 z(x, y) = h(x) + c(x)·y            c = 가로 경사, A 출구 → B 입구 선형 보간
+            (y 는 왼쪽 +, 지면_고도_측정.py 의 가로 경사와 같은 부호)
+  ground    칸마다 지면 종류. w ≥ 0.5 → A 쪽 지면(숲 바닥 = ADE20K earth), 아니면 B 쪽(sand)
+            — w 에는 노이즈 η 가 이미 들어 있어 경계가 모자이크다
+  trees     Poisson disk 후보 중 확률 w 로 남긴다 → 개수가 w 에 비례한다.
+            키도 w 로 줄인다 (전이대의 나무는 낮다). 걷는 길(|y| < --path-half) 은 비운다.
+            모양: 줄기(원기둥) + 수관(타원체). A 는 사이프러스·유칼립투스라 원뿔이 아니라 타원체.
+  cameras   웨이포인트마다 길 위 --eye m 높이, 진행 방향(+x)을 본다. field.json 의 웨이포인트 그대로.
+  palette   분할 렌더 색 = ADE20K 색표 (ControlNet union 'segment' 가 이 색표로 학습됐다)
+
+좌표 (🔴 좌표계가 셋이라 여기 한 곳에서만 정한다 — 계획 v3.11 위험 2)
+  사양(오른손, z 위):  x = 경로 진행(A 출구 → B 입구), y = 왼쪽, z = 위.  단위 m.
+  Unity(왼손, Y 위):   X = −y (오른쪽), Y = z, Z = x.  → 빌더가 이 변환만 한다.
+
+실행:
+  python 코드/환경필드.py ... --width 40 --grid 0.5 --out 결과/v3/필드/대리세계
+  python 코드/대리세계_사양.py --field 결과/v3/필드/대리세계/field.json \
+      --ground-a 결과/v3/지면/A/ground.json --ground-b 결과/v3/지면/B/ground.json \
+      --out unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json
+"""
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+
+# ADE20K (mmsegmentation ade.py) 색표 중 쓰는 것
+ADE = {"sky": [6, 230, 230], "tree": [4, 200, 3], "earth": [120, 120, 70], "sand": [160, 150, 20],
+       "grass": [4, 250, 7], "path": [255, 31, 0], "rock": [255, 41, 10], "plant": [204, 255, 4]}
+
+
+def poisson_disk(x0, x1, y0, y1, r, rng, k=30):
+    """Bridson 방식 2D Poisson disk 표본."""
+    cell = r / np.sqrt(2)
+    nx, ny = int(np.ceil((x1 - x0) / cell)), int(np.ceil((y1 - y0) / cell))
+    grid = -np.ones((nx, ny), int)
+    pts, active = [], []
+
+    def add(p):
+        pts.append(p)
+        active.append(len(pts) - 1)
+        grid[int((p[0] - x0) / cell), int((p[1] - y0) / cell)] = len(pts) - 1
+
+    add(np.array([rng.uniform(x0, x1), rng.uniform(y0, y1)]))
+    while active:
+        i = active[rng.integers(len(active))]
+        ok = False
+        for _ in range(k):
+            ang, rad = rng.uniform(0, 2 * np.pi), rng.uniform(r, 2 * r)
+            q = pts[i] + rad * np.array([np.cos(ang), np.sin(ang)])
+            if not (x0 <= q[0] < x1 and y0 <= q[1] < y1):
+                continue
+            gx, gy = int((q[0] - x0) / cell), int((q[1] - y0) / cell)
+            near = grid[max(0, gx - 2):gx + 3, max(0, gy - 2):gy + 3].ravel()
+            if all(np.linalg.norm(pts[j] - q) >= r for j in near if j >= 0):
+                add(q)
+                ok = True
+                break
+        if not ok:
+            active.remove(i)
+    return np.array(pts)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--field", required=True)
+    ap.add_argument("--ground-a", required=True)
+    ap.add_argument("--ground-b", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--eye", type=float, default=1.6, help="카메라 높이 (m) — 스케일 기준과 같다")
+    ap.add_argument("--path-half", type=float, default=1.2, help="나무를 두지 않는 길 반폭 (m)")
+    ap.add_argument("--tree-r", type=float, default=3.0, help="나무 사이 최소 거리 (m)")
+    ap.add_argument("--tree-h", type=float, default=10.0, help="숲(w=1) 나무 키 (m)")
+    ap.add_argument("--tree-h-min", type=float, default=0.35, help="w→0 일 때 키 비율")
+    # 🔴 11/30 첫 렌더: 세계가 60 m × 40 m 라 wp04 부터 지형 끝이 지평선이 됐고 wp09 는 하늘뿐이었다.
+    #    A 뒤·B 너머·좌우로 늘린다. 늘린 곳은 A 쪽 = 숲(w=1), B 쪽 = 모래(w=0), 경사는 이어 간다.
+    ap.add_argument("--pad-back", type=float, default=30.0, help="A 출구 뒤로 늘릴 길이 (m)")
+    ap.add_argument("--pad-front", type=float, default=60.0, help="B 입구 너머로 늘릴 길이 (m)")
+    ap.add_argument("--ground-up", type=int, default=4, help="지면 종류 지도 해상도 배수 (경계 계단 줄이기)")
+    ap.add_argument("--seed", type=int, default=0)
+    a = ap.parse_args()
+
+    from scipy.ndimage import zoom
+    F = json.load(open(a.field, encoding="utf-8"))
+    gA = json.load(open(a.ground_a, encoding="utf-8"))
+    gB = json.load(open(a.ground_b, encoding="utf-8"))
+    x0f = np.array(F["x_m"])
+    h0f = np.array(F["h_m"])
+    y = np.array(F["grid"]["y_m"])
+    W0 = np.array(F["grid"]["w"])                                   # (ny, nx) — [0, L] 구간
+    dx = float(F["grid"]["step_m"])
+    L = float(x0f[-1])
+    sA, sB = F["params"]["s_A"], F["params"]["s_B"]
+    cA = gA["edges"]["tail"]["cross_slope_left_up"]                 # A 출구 가로 경사
+    cB = gB["edges"]["head"]["cross_slope_left_up"]                 # B 입구 가로 경사
+
+    nb, nf = int(round(a.pad_back / dx)), int(round(a.pad_front / dx))
+    x = np.concatenate([x0f[0] - dx * np.arange(nb, 0, -1), x0f, x0f[-1] + dx * np.arange(1, nf + 1)])
+    h = np.concatenate([h0f[0] + sA * (x[:nb] - x0f[0]), h0f, h0f[-1] + sB * (x[nb + len(x0f):] - x0f[-1])])
+    W = np.concatenate([np.ones((len(y), nb)), W0, np.zeros((len(y), nf))], 1)
+    c = cA + (cB - cA) * np.clip(x / L, 0, 1)
+    Z = h[None, :] + c[None, :] * y[:, None]                        # (ny, nx)
+    # 지면 종류: w 를 ground-up 배 해상도로 선형 보간한 뒤 0.5 에서 자른다 (0.5 m 칸 계단 줄이기)
+    Wg = np.clip(zoom(W, a.ground_up, order=1), 0, 1)
+    ground = np.where(Wg >= 0.5, 0, 1).astype(np.uint8)             # 0 = A 지면(earth), 1 = B 지면(sand)
+
+    def at(px, py):
+        ix = int(np.clip(np.round((px - x[0]) / dx), 0, len(x) - 1))
+        iy = int(np.clip(np.round((py - y[0]) / dx), 0, len(y) - 1))
+        return float(W[iy, ix]), float(Z[iy, ix])
+
+    p_tree_B = float(np.clip(F["e_B_head"]["나무"] / max(F["e_A_tail"]["나무"], 1e-6), 0, 1))
+    rng = np.random.default_rng(a.seed)
+    cand = poisson_disk(float(x[0]), float(x[-1]), float(y[0]), float(y[-1]), a.tree_r, rng)
+    trees = []
+    for px, py in cand:
+        if abs(py) < a.path_half + 1.0:
+            continue
+        w, z = at(px, py)
+        # 남길 확률 = 그 자리 환경값의 나무 비율 / A 의 나무 비율 = w + (1−w)·(e_B 나무 / e_A 나무).
+        # 🔴 확률을 w 로만 두면 B 쪽(w=0)에 나무가 0 이 된다 — 실제 B(해변)에는 야자수·덤불이 있어 나무 0.08.
+        if rng.uniform() >= w + (1 - w) * p_tree_B:
+            continue
+        scale = a.tree_h_min + (1 - a.tree_h_min) * w
+        H = a.tree_h * scale * rng.uniform(0.8, 1.2)
+        # 🔴 첫 렌더의 '막대사탕'(가는 줄기 + 높이 뜬 공 하나)은 깊이 조건으로 그 모양이 그대로 그려진다.
+        #    줄기는 굵고 짧게, 수관은 겹친 공 2~3개로 불규칙하게.
+        cr = H * rng.uniform(0.25, 0.33)
+        blobs = []
+        for _ in range(int(rng.integers(2, 4))):
+            blobs.append({"dx": float(rng.uniform(-0.35, 0.35) * cr), "dy": float(rng.uniform(-0.35, 0.35) * cr),
+                          "dz": float(H * rng.uniform(0.55, 0.78)),
+                          "rx": float(cr * rng.uniform(0.75, 1.0)), "rz": float(H * rng.uniform(0.22, 0.32))})
+        trees.append({"x": float(px), "y": float(py), "z": z, "w": w, "height": H,
+                      "trunk_r": float(0.22 * scale + 0.08), "trunk_h": float(H * 0.55), "blobs": blobs})
+
+    cams = []
+    iy0 = int(np.argmin(np.abs(y)))
+    for wp in F["waypoints"]:
+        xk = wp["x_m"]
+        ix = int(np.clip(np.round((xk - x[0]) / dx), 0, len(x) - 1))
+        cams.append({"k": wp["k"], "x": xk, "y": 0.0, "z": float(Z[iy0, ix]) + a.eye,
+                     "yaw_deg": 0.0, "pitch_deg": 0.0, "w_center": wp["w_center"], "w_mean": wp["w_mean"],
+                     "e": wp["e"]})
+
+    # Unity 의 JsonUtility 는 2차원 배열·사전을 못 읽는다 → 격자는 이진 파일로, JSON 은 평평한 배열만.
+    #   <out>.heights.f32  float32 (ny, nx), 행 = y (왼쪽 +, y0 부터), 열 = x
+    #   <out>.ground.u8    uint8   (ny, nx), 0 = earth(A 쪽), 1 = sand(B 쪽)
+    #   <out>_meta.json    사람·파이썬용 (환경값 e, 출처, 설계 변수)
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    Z.astype("<f4").tofile(str(out) + ".heights.f32")
+    ground.astype("u1").tofile(str(out) + ".ground.u8")
+    spec = {
+        "version": 2,
+        "coords": "spec: right-handed, x=path forward, y=left, z=up (m). Unity: X=-y, Y=z, Z=x",
+        "terrain": {"x0": float(x[0]), "dx": dx, "nx": len(x), "y0": float(y[0]), "dy": dx, "ny": len(y),
+                    "ground_nx": int(ground.shape[1]), "ground_ny": int(ground.shape[0]),
+                    "path_x0": 0.0, "path_x1": L,
+                    "zmin": float(Z.min()), "zmax": float(Z.max()),
+                    "heights_file": out.name + ".heights.f32", "ground_file": out.name + ".ground.u8",
+                    "ground_classes": ["earth", "sand"]},
+        "trees": trees,
+        "cameras": [{k: v for k, v in c.items() if k != "e"} for c in cams],
+        "intrinsics": {"width": 1024, "height": 576, "vfov_deg": 50.0},
+        "palette": [{"name": n, "r": c[0], "g": c[1], "b": c[2]} for n, c in ADE.items()],
+    }
+    json.dump(spec, open(out, "w", encoding="utf-8"), indent=1)
+    json.dump({"source": {"field": str(a.field), "ground_a": str(a.ground_a), "ground_b": str(a.ground_b),
+                          "field_params": F["params"]},
+               "cross_slope_A": cA, "cross_slope_B": cB,
+               "cameras": cams}, open(str(out).replace(".json", "_meta.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=1)
+    nA = sum(t["w"] > 0.5 for t in trees)
+    print(f"지형 {len(x)}×{len(y)} 칸 ({x[-1] - x[0]:.0f} m × {y[-1] - y[0]:.0f} m, 지면 지도 {ground.shape[1]}×{ground.shape[0]}), 높이 {Z.min():.1f}~{Z.max():.1f} m, "
+          f"가로 경사 {np.degrees(np.arctan(cA)):+.1f}° → {np.degrees(np.arctan(cB)):+.1f}°")
+    print(f"나무 {len(trees)}그루 (w>0.5 쪽 {nA}, 후보 {len(cand)}, B 쪽 남길 확률 {p_tree_B:.2f}), 카메라 {len(cams)}대")
+    for x0_, x1_ in [(-a.pad_back, 0), (0, 15), (15, 30), (30, 45), (45, L), (L, L + a.pad_front)]:
+        n = sum(x0_ <= t["x"] < x1_ for t in trees)
+        print(f"  x {x0_:5.0f}~{x1_:4.0f} m: 나무 {n:4d}")
+    print("→", a.out)
+
+
+if __name__ == "__main__":
+    main()

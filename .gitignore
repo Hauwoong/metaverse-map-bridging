@@ -14,3 +14,16 @@ __pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Unity 대리 세계 (Assets·Packages·ProjectSettings 만 올린다)
+unity/*/[Ll]ibrary/
+unity/*/[Tt]emp/
+unity/*/[Ll]ogs/
+unity/*/[Oo]bj/
+unity/*/[Uu]ser[Ss]ettings/
+unity/*/*.csproj
+unity/*/*.sln
+unity/out/
+unity/*/Assets/Scenes/
+unity/*/Assets/Scenes.meta
+unity/*.log
