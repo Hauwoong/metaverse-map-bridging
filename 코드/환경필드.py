@@ -3,7 +3,8 @@
 """v3 ③ 고도 구동 환경 필드 — A 출구와 B 입구 사이의 고도 h(x)·가중치 w(x,y)·환경값 e(x) 를 정한다.
 
     h(x)   = Hermite(h_A, h_B, s_A, s_B)              x ∈ [0, L]   (+ 선택: 골짜기)
-    w(x,y) = σ((h0 − h(x) + η(x,y)) / τ)             w = 1 → A(숲), 0 → B(트인 땅)
+    w(x,y) = σ(sgn·(h0 − h(x) + η(x,y)) / τ)         w = 1 → A(숲), 0 → B(트인 땅), sgn = Δh 의 부호
+             Δh>0: 올라가면 트인 땅 (수목한계선) / Δh<0: 내려가면 트인 땅 (해안선 — B=해변의 기본)
     e(x,y) = w·e_A + (1 − w)·e_B                      색온도는 mired(1e6/K) 에서 섞는다
 
   - 높이뿐 아니라 경사까지 맞추므로(Hermite) 이음새에서 땅이 꺾이지 않는다.
@@ -88,7 +89,8 @@ def main():
     ap.add_argument("--ground-a", required=True)
     ap.add_argument("--ground-b", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--dh", type=float, default=12.0, help="B 입구가 A 출구보다 몇 m 높은가 (설계)")
+    ap.add_argument("--dh", type=float, default=-6.0,
+                    help="B 입구가 A 출구보다 몇 m 높은가 (설계). 음수 = 해변처럼 내려간다 (B=207 해변, 입구 경사 −5.9°)")
     ap.add_argument("--L", type=float, default=60.0, help="A 출구~B 입구 경로 길이 (m, 설계)")
     ap.add_argument("--h0", type=float, default=None, help="수목한계 고도 (m). 기본 Δh/2")
     # τ 가 노이즈보다 넓으면 경계가 모자이크가 아니라 흐릿한 띠가 된다 (11/29 τ=1.5, η=2 에서 확인).
@@ -132,7 +134,10 @@ def main():
     eta = a.noise_amp * value_noise_2d(X, Y, a.noise_scale, a.octaves, a.seed)
     Hm = np.broadcast_to(h, X.shape)
     if a.mode == "altitude":
-        W = sigmoid((h0 - Hm + eta) / a.tau)
+        # 방향은 Δh 부호로: 언제나 A 쪽이 w=1. Δh>0 이면 '올라가면 트인 땅'(수목한계선),
+        # Δh<0 이면 '내려가면 트인 땅'(해안선 — B 를 해변으로 바꾼 11/30 기본 설정).
+        sgn = 1.0 if a.dh >= 0 else -1.0
+        W = sigmoid(sgn * (h0 - Hm + eta) / a.tau)
     elif a.mode == "distance":
         # 같은 꼴의 시그모이드를 거리로 구동. 노이즈·폭도 '같은 무게' 가 되게 고도→거리로 환산
         g = max(abs(hB - hA) / L, 1e-6)                             # 평균 기울기 (m/m)

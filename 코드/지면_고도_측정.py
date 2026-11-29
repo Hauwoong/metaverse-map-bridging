@@ -134,6 +134,9 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--cam-height", type=float, default=1.6, help="손에 든 카메라 높이 가정 (m)")
+    ap.add_argument("--scale-json", default=None, help="스케일을 이 JSON 의 scale_m_per_unit 으로 쓴다 (평면 스윕 결과)")
+    ap.add_argument("--up", choices=["camera", "ply"], default="camera",
+                    help="위쪽: 카메라 위쪽 축 평균(A) / SfM 지면 평면 법선(B — 건물을 올려다봐 카메라 위쪽이 11° 기울었다)")
     ap.add_argument("--radius-m", type=float, default=0.6, help="스케일용 원기둥 반지름 (m)")
     ap.add_argument("--ground-pct", type=float, default=10.0)
     ap.add_argument("--min-opacity", type=float, default=0.5)
@@ -155,6 +158,24 @@ def main():
     c2w, names, cfg = load_poses(run)
     up = c2w[:, :3, 1].mean(0)
     up /= np.linalg.norm(up)
+    if a.up == "ply":
+        # SfM 지면 법선은 저장 좌표에서 구하고, 정규화 좌표로는 회전만 옮긴다.
+        # 저장→정규화 = dataparser transform @ applied_transform⁻¹ (지면_SfM_스케일.py 의 주석 참고)
+        import sys
+        sys.path.insert(0, str(Path(__file__).parent))
+        from importlib import import_module
+        data = Path(cfg.pipeline.datamanager.data)
+        tf = json.load(open(data / "transforms.json"))
+        c2w_saved = np.array([f["transform_matrix"] for f in tf["frames"]])
+        n_s, frac, dev = import_module("지면_SfM_스케일").ply_ground_normal(data, c2w_saved)
+        dp = json.load(open(run / "dataparser_transforms.json"))
+        T = np.eye(4)
+        T[:3, :4] = np.array(dp["transform"])
+        Ap = np.eye(4)
+        Ap[:3, :4] = np.array(tf["applied_transform"])
+        up = (T @ np.linalg.inv(Ap))[:3, :3] @ n_s
+        up /= np.linalg.norm(up)
+        print(f"위쪽 = SfM 지면 평면 법선 (채택 {frac:.0%}, 카메라 위쪽 평균과 {dev:.1f}° 차이)")
     R = rot_to_z(up)
     tilt = float(np.degrees(np.arccos(np.clip(up[2], -1, 1))))
     P = c2w[:, :3, 3] @ R.T
@@ -170,6 +191,12 @@ def main():
     g = ground_under(tree, pts, P[:, :2], P[:, 2], a.radius_m / scale, a.ground_pct)
     H = P[:, 2] - g
     scale = a.cam_height / np.nanmedian(H)
+    if a.scale_json:
+        # 🔴 발밑 가우시안 스케일은 A 에서 17% 치우쳤고 B_old 에서는 무의미했다 (11/29).
+        #    평면 스윕(스케일_평면스윕.py)이 3DGS·SfM·단안 깊이와 독립으로 A 를 2.8% 안에서 맞췄으므로
+        #    두 장면 모두 그 값을 쓴다. 발밑 값은 비교용으로 함께 남긴다.
+        print(f"발밑 가우시안 스케일 {scale:.3f} → {a.scale_json} 의 값으로 바꾼다")
+        scale = float(json.load(open(a.scale_json))["scale_m_per_unit"])
     Hm = H * scale
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))]) * scale
     n_img = len(list((Path(cfg.pipeline.datamanager.data) / "images_4").glob("*.png")))

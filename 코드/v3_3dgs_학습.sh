@@ -23,9 +23,16 @@ TRIES=3
 #   run1 = 무작위 초기화 (ply 없음, B 의 땅이 배경판처럼 학습됐다)
 #   run2 = DL3DV_초기점_만들기.py 로 붙인 SfM 점 초기화
 TAG=${TAG:-run1}
+#   run3 = run2 + 카메라 포즈 최적화 (B 의 DL3DV 포즈가 흔들린다 — 1초 평활하면 경로가 3.8배 짧아진다)
+# EXTRA: splatfacto 모델 옵션을 덧붙인다. 예:
+#   TAG=run3 EXTRA="--pipeline.model.camera-optimizer.mode SO3xR3" bash v3_3dgs_학습.sh B
+EXTRA=${EXTRA:-}
 declare -A SCENE=(
   [A]=4K/1dd87b9e7aecf331960bf0a702a7110a3599fe8e919008f68dbb159cfdd31784   # 49 숲 비탈 산길
-  [B]=3K/721fecd89f6e29527dafb19cbb05a925ce91df44c2ae4778116a08d20c6ab8b6   # 1  마른 평원
+  [B]=3K/d090d18d79a7777101c68238bc5700cce7dc26523b956a3130ce60165d430660   # 207 맑은 날 모래사장 (11/29 교체)
+  # 🔴 B_old(1, 마른 평원)는 '제자리에서 둘러본' 영상이었다 — 평면 스윕에서 거의 모든 쌍이 무한 평면
+  #    (순수 회전)으로 맞았다. 시차가 없어 SfM 점 371개, 3DGS 땅 깊이 붕괴, 스케일 측정 불가.
+  [B_old]=3K/721fecd89f6e29527dafb19cbb05a925ce91df44c2ae4778116a08d20c6ab8b6
 )
 mkdir -p "$RUN"
 ts() { date +%H:%M:%S; }
@@ -60,6 +67,7 @@ for S in "${@:-A B}"; do
       --steps-per-eval-all-images 30000 \
       --steps-per-eval-image 5000 \
       --logging.local-writer.enable False \
+      $EXTRA \
       nerfstudio-data --downscale-factor 4 \
       >> "$LOG" 2>&1 < /dev/null
     RC=$?

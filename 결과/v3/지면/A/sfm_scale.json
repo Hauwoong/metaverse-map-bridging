@@ -1,0 +1,15 @@
+{
+ "run": "/home/hauwoong/data/runs_v3/G_A/splatfacto/run2",
+ "n_sfm": 73424,
+ "n_cams": 416,
+ "n_good": 86,
+ "scale_m_per_unit": 31.96294077058236,
+ "plane_tilt_deg_median": 4.136389836854204,
+ "cam_height_m_p10_p90": [
+  1.5039113338250616,
+  1.7043123339921689
+ ],
+ "path_length_m": 155.57973389092544,
+ "posed_span_s": 166.27,
+ "walk_speed_mps": 0.9357053821550817
+}

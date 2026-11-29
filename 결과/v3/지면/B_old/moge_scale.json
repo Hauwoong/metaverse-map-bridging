@@ -1,0 +1,307 @@
+{
+ "run": "/home/hauwoong/data/runs_v3/G_B/splatfacto/run2",
+ "model": "Ruicheng/moge-2-vitl-normal",
+ "frames": 36,
+ "n_pairs": 105824,
+ "scale_m_per_unit": 1.6499624049221868,
+ "frame_ratio_p10_p90_m_per_unit": [
+  1.3438048220191576,
+  2.1202252529159553
+ ],
+ "cam_height_m": {
+  "n": 36,
+  "median": 2.482275605201721,
+  "p10": 1.8916724920272827,
+  "p90": 3.4919391870498657
+ },
+ "per_frame": [
+  {
+   "frame": "frame_00001.png",
+   "n_pts": 2434,
+   "ratio_median": 0.2854112516878827,
+   "plane_tilt": 5.906258349237819,
+   "plane_inlier": 0.8665,
+   "cam_height_m": 1.5023678541183472
+  },
+  {
+   "frame": "frame_00007.png",
+   "n_pts": 2429,
+   "ratio_median": 0.28715435125176114,
+   "plane_tilt": 6.515723137178321,
+   "plane_inlier": 0.8755,
+   "cam_height_m": 1.5389617681503296
+  },
+  {
+   "frame": "frame_00013.png",
+   "n_pts": 2511,
+   "ratio_median": 0.2627039842516656,
+   "plane_tilt": 6.397216855623381,
+   "plane_inlier": 0.8836,
+   "cam_height_m": 1.5595364570617676
+  },
+  {
+   "frame": "frame_00019.png",
+   "n_pts": 2675,
+   "ratio_median": 0.27098586345133796,
+   "plane_tilt": 6.881680110111063,
+   "plane_inlier": 0.8229,
+   "cam_height_m": 1.8448060750961304
+  },
+  {
+   "frame": "frame_00025.png",
+   "n_pts": 2743,
+   "ratio_median": 0.28896831775299325,
+   "plane_tilt": 7.887456601065182,
+   "plane_inlier": 0.85035,
+   "cam_height_m": 2.1619529724121094
+  },
+  {
+   "frame": "frame_00031.png",
+   "n_pts": 2736,
+   "ratio_median": 0.28128184187197225,
+   "plane_tilt": 7.343920329216856,
+   "plane_inlier": 0.88445,
+   "cam_height_m": 2.245060920715332
+  },
+  {
+   "frame": "frame_00037.png",
+   "n_pts": 2786,
+   "ratio_median": 0.33187757628026393,
+   "plane_tilt": 7.417441427920011,
+   "plane_inlier": 0.8795,
+   "cam_height_m": 2.561887741088867
+  },
+  {
+   "frame": "frame_00043.png",
+   "n_pts": 2764,
+   "ratio_median": 0.501227786883357,
+   "plane_tilt": 8.011439646333342,
+   "plane_inlier": 0.82245,
+   "cam_height_m": 3.5282042026519775
+  },
+  {
+   "frame": "frame_00064.png",
+   "n_pts": 2843,
+   "ratio_median": 0.335727142032843,
+   "plane_tilt": 9.154214359248744,
+   "plane_inlier": 0.92525,
+   "cam_height_m": 4.289957523345947
+  },
+  {
+   "frame": "frame_00070.png",
+   "n_pts": 3151,
+   "ratio_median": 0.3208082554367854,
+   "plane_tilt": 9.327646473020899,
+   "plane_inlier": 0.9497,
+   "cam_height_m": 3.684054374694824
+  },
+  {
+   "frame": "frame_00076.png",
+   "n_pts": 3213,
+   "ratio_median": 0.28072649328216276,
+   "plane_tilt": 9.310612204667168,
+   "plane_inlier": 0.96185,
+   "cam_height_m": 3.2536497116088867
+  },
+  {
+   "frame": "frame_00082.png",
+   "n_pts": 3285,
+   "ratio_median": 0.2583298245471297,
+   "plane_tilt": 9.643417929390038,
+   "plane_inlier": 0.9396,
+   "cam_height_m": 3.123457670211792
+  },
+  {
+   "frame": "frame_00088.png",
+   "n_pts": 3372,
+   "ratio_median": 0.2600899651971387,
+   "plane_tilt": 9.07187569210036,
+   "plane_inlier": 0.86215,
+   "cam_height_m": 3.1526663303375244
+  },
+  {
+   "frame": "frame_00094.png",
+   "n_pts": 3194,
+   "ratio_median": 0.26859706273947404,
+   "plane_tilt": 9.060572071239653,
+   "plane_inlier": 0.7518,
+   "cam_height_m": 3.455674171447754
+  },
+  {
+   "frame": "frame_00100.png",
+   "n_pts": 3026,
+   "ratio_median": 0.2490948235962282,
+   "plane_tilt": 9.701320512746689,
+   "plane_inlier": 0.6316,
+   "cam_height_m": 3.742957830429077
+  },
+  {
+   "frame": "frame_00106.png",
+   "n_pts": 3356,
+   "ratio_median": 0.23496379484034124,
+   "plane_tilt": 9.280874906103314,
+   "plane_inlier": 0.62525,
+   "cam_height_m": 3.3320152759552
+  },
+  {
+   "frame": "frame_00112.png",
+   "n_pts": 3575,
+   "ratio_median": 0.22290657126106544,
+   "plane_tilt": 9.045266238787132,
+   "plane_inlier": 0.6057,
+   "cam_height_m": 3.372441530227661
+  },
+  {
+   "frame": "frame_00118.png",
+   "n_pts": 3686,
+   "ratio_median": 0.2213664190763111,
+   "plane_tilt": 8.889086458211647,
+   "plane_inlier": 0.60955,
+   "cam_height_m": 3.3803341388702393
+  },
+  {
+   "frame": "frame_00124.png",
+   "n_pts": 3699,
+   "ratio_median": 0.20695708914906458,
+   "plane_tilt": 7.786066230326263,
+   "plane_inlier": 0.78125,
+   "cam_height_m": 2.9065349102020264
+  },
+  {
+   "frame": "frame_00130.png",
+   "n_pts": 3523,
+   "ratio_median": 0.2091264078518647,
+   "plane_tilt": 7.689456093227284,
+   "plane_inlier": 0.7766,
+   "cam_height_m": 3.1927356719970703
+  },
+  {
+   "frame": "frame_00136.png",
+   "n_pts": 3543,
+   "ratio_median": 0.20664946676706983,
+   "plane_tilt": 7.1987988294790375,
+   "plane_inlier": 0.8031,
+   "cam_height_m": 2.8373072147369385
+  },
+  {
+   "frame": "frame_00142.png",
+   "n_pts": 3430,
+   "ratio_median": 0.20694561313040422,
+   "plane_tilt": 7.3781436305026356,
+   "plane_inlier": 0.79255,
+   "cam_height_m": 3.036607027053833
+  },
+  {
+   "frame": "frame_00148.png",
+   "n_pts": 3490,
+   "ratio_median": 0.20469914565383196,
+   "plane_tilt": 6.663924035436979,
+   "plane_inlier": 0.92165,
+   "cam_height_m": 2.6719069480895996
+  },
+  {
+   "frame": "frame_00154.png",
+   "n_pts": 3482,
+   "ratio_median": 0.20672853150054954,
+   "plane_tilt": 6.651363993554059,
+   "plane_inlier": 0.8366,
+   "cam_height_m": 2.5507965087890625
+  },
+  {
+   "frame": "frame_00160.png",
+   "n_pts": 3459,
+   "ratio_median": 0.2039877246894582,
+   "plane_tilt": 6.219151511022661,
+   "plane_inlier": 0.8748,
+   "cam_height_m": 2.2712745666503906
+  },
+  {
+   "frame": "frame_00166.png",
+   "n_pts": 3259,
+   "ratio_median": 0.21080580167024268,
+   "plane_tilt": 5.791835075414166,
+   "plane_inlier": 0.8844,
+   "cam_height_m": 2.2763328552246094
+  },
+  {
+   "frame": "frame_00172.png",
+   "n_pts": 3008,
+   "ratio_median": 0.22186646218825334,
+   "plane_tilt": 5.545033332242667,
+   "plane_inlier": 0.8631,
+   "cam_height_m": 2.2547523975372314
+  },
+  {
+   "frame": "frame_00178.png",
+   "n_pts": 2799,
+   "ratio_median": 0.23558144009296084,
+   "plane_tilt": 5.425058921146839,
+   "plane_inlier": 0.95305,
+   "cam_height_m": 2.147512912750244
+  },
+  {
+   "frame": "frame_00184.png",
+   "n_pts": 2729,
+   "ratio_median": 0.28649712944792927,
+   "plane_tilt": 5.284074338632615,
+   "plane_inlier": 0.87055,
+   "cam_height_m": 2.2251439094543457
+  },
+  {
+   "frame": "frame_00190.png",
+   "n_pts": 2577,
+   "ratio_median": 0.2863653199379756,
+   "plane_tilt": 5.303766701501191,
+   "plane_inlier": 0.8997,
+   "cam_height_m": 2.149256467819214
+  },
+  {
+   "frame": "frame_00196.png",
+   "n_pts": 2404,
+   "ratio_median": 0.30885728597806206,
+   "plane_tilt": 5.208721360796311,
+   "plane_inlier": 0.8851,
+   "cam_height_m": 2.279099702835083
+  },
+  {
+   "frame": "frame_00202.png",
+   "n_pts": 2164,
+   "ratio_median": 0.2999684649442282,
+   "plane_tilt": 4.788453239045644,
+   "plane_inlier": 0.8337,
+   "cam_height_m": 2.41375470161438
+  },
+  {
+   "frame": "frame_00208.png",
+   "n_pts": 2008,
+   "ratio_median": 0.28670548423180764,
+   "plane_tilt": 4.9462007800566905,
+   "plane_inlier": 0.8496,
+   "cam_height_m": 2.273547410964966
+  },
+  {
+   "frame": "frame_00214.png",
+   "n_pts": 2108,
+   "ratio_median": 0.3654542943540874,
+   "plane_tilt": 4.3429682578186215,
+   "plane_inlier": 0.7907,
+   "cam_height_m": 2.364358901977539
+  },
+  {
+   "frame": "frame_00220.png",
+   "n_pts": 2027,
+   "ratio_median": 0.26536656690324956,
+   "plane_tilt": 3.8182442467202162,
+   "plane_inlier": 0.8701,
+   "cam_height_m": 2.1569645404815674
+  },
+  {
+   "frame": "frame_00227.png",
+   "n_pts": 2336,
+   "ratio_median": 0.2813513726902227,
+   "plane_tilt": 5.286832003691462,
+   "plane_inlier": 0.9795,
+   "cam_height_m": 1.938538908958435
+  }
+ ]
+}
