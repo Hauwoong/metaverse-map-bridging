@@ -21,8 +21,9 @@ using UnityEngine;
 public static class ProxyWorldBuilder
 {
     [Serializable] class Terrain_ { public float x0, dx, y0, dy, zmin, zmax, path_x0, path_x1; public int nx, ny, ground_nx, ground_ny; public string heights_file, ground_file; public string[] ground_classes; }
-    [Serializable] class Blob_ { public float dx, dy, dz, rx, rz; }
-    [Serializable] class Tree_ { public float x, y, z, w, height, trunk_r, trunk_h; public Blob_[] blobs; }
+    // 나무 = 부품 목록 (사양 v3). 중심 c, 축 a(국소 위), 앞 f(국소 앞, a 에 수직), 크기 s = (너비, 축 방향 길이, 앞 방향 두께) — 전체 길이 m.
+    [Serializable] class Part_ { public string kind; public float cx, cy, cz, ax, ay, az, fx, fy, fz, sx, sy, sz; }
+    [Serializable] class Tree_ { public float x, y, z, w, height; public string kind; public Part_[] parts; }
     [Serializable] class Cam_ { public int k; public float x, y, z, yaw_deg, pitch_deg, w_center, w_mean; }
     [Serializable] class Intr_ { public int width, height; public float vfov_deg; }
     [Serializable] class Pal_ { public string name; public int r, g, b; }
@@ -110,26 +111,22 @@ public static class ProxyWorldBuilder
         AssetDatabase.CreateAsset(mat, "Assets/Scenes/ProxyTreeSeg.mat");
         var root = new GameObject("Trees").transform;
         root.SetParent(parent, false);
+        int n = 0;
         foreach (var tr in s.trees)
-        {
-            var basePos = ToUnity(tr.x, tr.y, tr.z);
-            var trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            UnityEngine.Object.DestroyImmediate(trunk.GetComponent<Collider>());
-            trunk.transform.SetParent(root, false);
-            trunk.transform.position = basePos + Vector3.up * (tr.trunk_h * 0.5f - 0.2f);   // 비탈에서 뜨지 않게 조금 묻는다
-            trunk.transform.localScale = new Vector3(tr.trunk_r * 2, tr.trunk_h * 0.5f + 0.2f, tr.trunk_r * 2);   // 원기둥 기본 높이 2
-            trunk.GetComponent<MeshRenderer>().sharedMaterial = mat;
-
-            foreach (var b in tr.blobs)
+            foreach (var p in tr.parts)
             {
-                var crown = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                UnityEngine.Object.DestroyImmediate(crown.GetComponent<Collider>());
-                crown.transform.SetParent(root, false);
-                crown.transform.position = ToUnity(tr.x + b.dx, tr.y + b.dy, tr.z + b.dz);
-                crown.transform.localScale = new Vector3(b.rx * 2, b.rz * 2, b.rx * 2);
-                crown.GetComponent<MeshRenderer>().sharedMaterial = mat;
+                // 원기둥 기본: 지름 1, 높이 2 / 구 기본: 지름 1
+                var go = GameObject.CreatePrimitive(p.kind == "cyl" ? PrimitiveType.Cylinder : PrimitiveType.Sphere);
+                UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
+                go.transform.SetParent(root, false);
+                go.transform.position = ToUnity(p.cx, p.cy, p.cz);
+                // 방향 벡터는 ToUnity 로 옮긴 뒤 회전을 만든다 (좌표 반사가 들어 있어 쿼터니언을 직접 옮기면 안 된다)
+                go.transform.rotation = Quaternion.LookRotation(ToUnity(p.fx, p.fy, p.fz), ToUnity(p.ax, p.ay, p.az));
+                go.transform.localScale = new Vector3(p.sx, p.kind == "cyl" ? p.sy * 0.5f : p.sy, p.sz);
+                go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+                n++;
             }
-        }
+        Debug.Log($"[ProxyWorld] 나무 부품 {n}");
     }
 
     static void RenderAll(Spec_ s, Dictionary<string, Color32> pal)

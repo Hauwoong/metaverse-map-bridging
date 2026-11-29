@@ -12,7 +12,13 @@ Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWo
             — w 에는 노이즈 η 가 이미 들어 있어 경계가 모자이크다
   trees     Poisson disk 후보 중 확률 w 로 남긴다 → 개수가 w 에 비례한다.
             키도 w 로 줄인다 (전이대의 나무는 낮다). 걷는 길(|y| < --path-half) 은 비운다.
-            모양: 줄기(원기둥) + 수관(타원체). A 는 사이프러스·유칼립투스라 원뿔이 아니라 타원체.
+            모양 (v3, 11/30 진단): 부품 목록 — 원기둥(cyl)과 타원체(ell)를 위치·축·크기로. 빌더는 놓기만 한다.
+              숲 쪽  기울어진 줄기(가늘어지는 3마디) + 위로 뻗는 가지 3~5개 + 가지 끝마다 작은 잎 덩어리 1~3개
+                     → 실루엣이 울퉁불퉁하고 덩어리 사이로 하늘이 보인다.
+              해변 쪽 야자수: 휜 가는 줄기 5마디 + 납작한 잎자루 7~10개(처진다). 고를 확률 = (1 − w)^2.
+              잎 덩어리가 작으면 화면 속 나무 비율이 필드 목표의 절반으로 떨어진다 (첫 시도 wp04 0.11 vs 0.36) — 덩어리 2~4개, 너비 0.16~0.26 H.
+            🔴 v2 의 '굵은 줄기 + 공 2~3개' 는 ControlNet 을 세게 걸면 우산·빗자루 나무를 강제했고(R1),
+               약하게 걸면 그림 나무와 대리 나무가 어긋나 연쇄가 그 자리를 보존하지 못했다 (전이 구간 나무 일치 0.05~0.22).
   cameras   웨이포인트마다 길 위 --eye m 높이, 진행 방향(+x)을 본다. field.json 의 웨이포인트 그대로.
   palette   분할 렌더 색 = ADE20K 색표 (ControlNet union 'segment' 가 이 색표로 학습됐다)
 
@@ -67,6 +73,89 @@ def poisson_disk(x0, x1, y0, y1, r, rng, k=30):
         if not ok:
             active.remove(i)
     return np.array(pts)
+
+
+def _unit(v):
+    return v / np.linalg.norm(v)
+
+
+def _perp(axis, rng):
+    """axis 에 수직인 단위 벡터 (임의 방향)."""
+    r = _unit(rng.normal(size=3))
+    return _unit(np.cross(axis, r))
+
+
+def _part(kind, center, axis, fwd, size):
+    """size = (축에 수직 너비, 축 방향 길이, fwd 방향 두께) — 모두 전체 길이(지름), m."""
+    return {"kind": kind, "cx": float(center[0]), "cy": float(center[1]), "cz": float(center[2]),
+            "ax": float(axis[0]), "ay": float(axis[1]), "az": float(axis[2]),
+            "fx": float(fwd[0]), "fy": float(fwd[1]), "fz": float(fwd[2]),
+            "sx": float(size[0]), "sy": float(size[1]), "sz": float(size[2])}
+
+
+def _seg(p0, p1, r, rng):
+    ax = _unit(p1 - p0)
+    return _part("cyl", (p0 + p1) / 2, ax, _perp(ax, rng), (2 * r, float(np.linalg.norm(p1 - p0)), 2 * r))
+
+
+def broadleaf_parts(base, H, rng):
+    """사이프러스·유칼립투스·소나무 풍: 기운 줄기, 위로 갈라지는 가지, 가지 끝의 작은 잎 덩어리들."""
+    parts = []
+    r0 = 0.12 + 0.025 * H
+    lean = np.radians(rng.uniform(0, 7))
+    az = rng.uniform(0, 2 * np.pi)
+    up = _unit(np.array([np.sin(lean) * np.cos(az), np.sin(lean) * np.sin(az), np.cos(lean)]))
+    ht = H * rng.uniform(0.45, 0.62)
+    p = base - np.array([0, 0, 0.3])                 # 비탈에서 뜨지 않게 묻는다
+    for i in range(3):                               # 가늘어지는 3마디, 마디마다 살짝 꺾인다
+        q = p + up * (ht + 0.3) / 3
+        parts.append(_seg(p, q, r0 * (1 - 0.15 * i), rng))
+        p = q
+        up = _unit(up + rng.normal(scale=0.06, size=3) * np.array([1, 1, 0]))
+    top = p
+    tips = [top + up * H * rng.uniform(0.12, 0.2)]
+    parts.append(_seg(top, tips[0], r0 * 0.5, rng))
+    for _ in range(int(rng.integers(3, 6))):         # 가지: 줄기 위쪽 절반에서 30~60° 로 뻗는다
+        s0 = base + (top - base) * rng.uniform(0.6, 1.0)
+        a_ = rng.uniform(0, 2 * np.pi)
+        el = np.radians(rng.uniform(30, 60))
+        d = _unit(np.array([np.cos(a_) * np.sin(el), np.sin(a_) * np.sin(el), np.cos(el)]))
+        tip = s0 + d * H * rng.uniform(0.2, 0.35)
+        parts.append(_seg(s0, tip, r0 * 0.35, rng))
+        tips.append(tip)
+    for t in tips:                                   # 잎 덩어리: 작고 납작하고 제각각 돌아간 타원체
+        for _ in range(int(rng.integers(2, 5))):
+            c = t + rng.normal(scale=H * 0.07, size=3)
+            ax = _unit(np.array([0, 0, 1.0]) + rng.normal(scale=0.35, size=3))
+            wd = H * rng.uniform(0.16, 0.26)
+            parts.append(_part("ell", c, ax, _perp(ax, rng), (wd, wd * rng.uniform(0.5, 0.8), wd * rng.uniform(0.7, 1.1))))
+    return parts
+
+
+def palm_parts(base, rng):
+    """야자수: 휜 가는 줄기 + 처진 납작한 잎자루. 실제 B 해변의 야자수·덤불 쪽."""
+    parts = []
+    H = rng.uniform(4.5, 8.0)
+    az = rng.uniform(0, 2 * np.pi)
+    bend = np.array([np.cos(az), np.sin(az), 0.0]) * rng.uniform(0.1, 0.3)
+    p = base - np.array([0, 0, 0.3])
+    n = 5
+    for i in range(n):
+        d = _unit(np.array([0, 0, 1.0]) + bend * (i + 1) / n)
+        q = p + d * (H + 0.3) / n
+        parts.append(_seg(p, q, 0.17 - 0.015 * i, rng))
+        p = q
+    top = p
+    for j in range(int(rng.integers(7, 11))):
+        a_ = 2 * np.pi * j / 9 + rng.uniform(-0.3, 0.3)
+        el = np.radians(rng.uniform(-40, 25))        # 위로 조금 ~ 아래로 처짐
+        d = _unit(np.array([np.cos(a_) * np.cos(el), np.sin(a_) * np.cos(el), np.sin(el)]))
+        Lf = rng.uniform(2.0, 3.2)
+        side = _unit(np.cross(d, np.array([0, 0, 1.0])))
+        thin = _unit(np.cross(side, d))              # 대체로 위아래 — 잎이 납작하게 눕는다
+        parts.append(_part("ell", top + d * Lf * 0.5 - np.array([0, 0, 0.15 * Lf]) * max(0, -np.sin(el)),
+                           d, thin, (rng.uniform(0.6, 0.9), Lf, 0.06)))
+    return parts, H
 
 
 def main():
@@ -130,17 +219,14 @@ def main():
         if rng.uniform() >= w + (1 - w) * p_tree_B:
             continue
         scale = a.tree_h_min + (1 - a.tree_h_min) * w
-        H = a.tree_h * scale * rng.uniform(0.8, 1.2)
-        # 🔴 첫 렌더의 '막대사탕'(가는 줄기 + 높이 뜬 공 하나)은 깊이 조건으로 그 모양이 그대로 그려진다.
-        #    줄기는 굵고 짧게, 수관은 겹친 공 2~3개로 불규칙하게.
-        cr = H * rng.uniform(0.25, 0.33)
-        blobs = []
-        for _ in range(int(rng.integers(2, 4))):
-            blobs.append({"dx": float(rng.uniform(-0.35, 0.35) * cr), "dy": float(rng.uniform(-0.35, 0.35) * cr),
-                          "dz": float(H * rng.uniform(0.55, 0.78)),
-                          "rx": float(cr * rng.uniform(0.75, 1.0)), "rz": float(H * rng.uniform(0.22, 0.32))})
-        trees.append({"x": float(px), "y": float(py), "z": z, "w": w, "height": H,
-                      "trunk_r": float(0.22 * scale + 0.08), "trunk_h": float(H * 0.55), "blobs": blobs})
+        if rng.uniform() < (1 - w) ** 2:
+            parts, H = palm_parts(np.array([px, py, z]), rng)
+            kind = "palm"
+        else:
+            H = a.tree_h * scale * rng.uniform(0.8, 1.2)
+            parts = broadleaf_parts(np.array([px, py, z]), H, rng)
+            kind = "broadleaf"
+        trees.append({"x": float(px), "y": float(py), "z": z, "w": w, "height": float(H), "kind": kind, "parts": parts})
 
     cams = []
     iy0 = int(np.argmin(np.abs(y)))
@@ -160,7 +246,7 @@ def main():
     Z.astype("<f4").tofile(str(out) + ".heights.f32")
     ground.astype("u1").tofile(str(out) + ".ground.u8")
     spec = {
-        "version": 2,
+        "version": 3,
         "coords": "spec: right-handed, x=path forward, y=left, z=up (m). Unity: X=-y, Y=z, Z=x",
         "terrain": {"x0": float(x[0]), "dx": dx, "nx": len(x), "y0": float(y[0]), "dy": dx, "ny": len(y),
                     "ground_nx": int(ground.shape[1]), "ground_ny": int(ground.shape[0]),
@@ -182,7 +268,7 @@ def main():
     nA = sum(t["w"] > 0.5 for t in trees)
     print(f"지형 {len(x)}×{len(y)} 칸 ({x[-1] - x[0]:.0f} m × {y[-1] - y[0]:.0f} m, 지면 지도 {ground.shape[1]}×{ground.shape[0]}), 높이 {Z.min():.1f}~{Z.max():.1f} m, "
           f"가로 경사 {np.degrees(np.arctan(cA)):+.1f}° → {np.degrees(np.arctan(cB)):+.1f}°")
-    print(f"나무 {len(trees)}그루 (w>0.5 쪽 {nA}, 후보 {len(cand)}, B 쪽 남길 확률 {p_tree_B:.2f}), 카메라 {len(cams)}대")
+    print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}, B 쪽 남길 확률 {p_tree_B:.2f}), 카메라 {len(cams)}대")
     for x0_, x1_ in [(-a.pad_back, 0), (0, 15), (15, 30), (30, 45), (45, L), (L, L + a.pad_front)]:
         n = sum(x0_ <= t["x"] < x1_ for t in trees)
         print(f"  x {x0_:5.0f}~{x1_:4.0f} m: 나무 {n:4d}")
