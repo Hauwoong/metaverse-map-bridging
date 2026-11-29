@@ -20,6 +20,9 @@ wp00 은 --base 구성의 키프레임을 그대로 쓰고 wp01 부터 연쇄한
   moge   그림 자체의 깊이: k 키프레임을 MoGe-2 로 재고(코드/깊이_MoGe.py, WSL), 대리 세계의 땅(흙·모래·풀·길)
          화소에서 중앙 비율로 축척을 맞춘다. k 의 점을 k+1 로 앞으로 찍어(z-버퍼, 작은 틈은 최소 필터로 메움)
          k+1 의 깊이를 만들고, 그것으로 위와 같이 역방향으로 옮긴다.
+  hybrid 계획과 실제가 맞는 곳만 보존 (11/30 '기하가 둘'): k 의 MoGe 깊이(축척 맞춤)와 대리 깊이의 비가
+         --agree 배 안이거나 둘 다 하늘인 화소만 보존 후보로 두고, 어긋난 곳은 강도 1.0 — ControlNet 이 대리 쪽으로
+         되돌린다. 옮기는 기하는 대리 깊이라 표류하지 않는다.
 하늘 = 무한원 (11/30 문제 4): 카메라가 회전 없이 전진만 하므로 무한히 먼 점은 같은 화소에 머문다.
   k 에서 하늘(깊이 없음)이고 k+1 에서도 앞에 아무것도 찍히지 않은 화소는 같은 화소를 가져오고 keep 강도로 둔다.
 
@@ -58,7 +61,7 @@ def warp_prev(src, da, db, Ca, Cb, f, W, H, tol=0.05):
     out = np.stack([ndimage.map_coordinates(src[..., c], [np.clip(v, 0, H - 1), np.clip(u, 0, W - 1)], order=1)
                     for c in range(3)], -1)
     mag = np.where(vis, z / np.maximum(db, 1e-6), 0.0)
-    return out, vis, mag
+    return out, vis, mag, (u, v)
 
 
 def free_comfy():
@@ -121,7 +124,9 @@ def main():
     ap.add_argument("--renders", default="unity/out")
     ap.add_argument("--spec", default="unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json")
     ap.add_argument("--seed-step", type=int, default=1)
-    ap.add_argument("--depth-src", choices=["proxy", "moge"], default="moge")
+    ap.add_argument("--depth-src", choices=["proxy", "moge", "hybrid"], default="hybrid")
+    ap.add_argument("--agree", type=float, default=1.35, help="hybrid: 그림 깊이/대리 깊이 비가 이 배 안이면 '맞음'")
+    ap.add_argument("--sky-far", type=float, default=300.0, help="hybrid: 그림 깊이가 이보다 멀면 하늘로 본다 (m)")
     a = ap.parse_args()
 
     rd = Path(a.renders)
@@ -155,17 +160,32 @@ def main():
         n = f"wp{kb:02d}"
         src = np.asarray(Image.open(out / f"wp{ka:02d}.png").convert("RGB").resize((W, H), Image.LANCZOS), np.float64)
         Ca, Cb = (np.array([c["x"], c["y"], c["z"]]) for c in (ca, cb))
-        if a.depth_src == "moge":
+        agree_a = None
+        if a.depth_src in ("moge", "hybrid"):
             dm, valid = moge_depth(out / f"wp{ka:02d}.png", fov_x)
             g_ = ground_mask(rd / f"wp{ka:02d}_seg.png", pal) & valid & (dep[ka] > 0) & (dm > 0)
             g_[: H // 2] = False
             scale = float(np.median(dep[ka][g_] / dm[g_])) if g_.sum() > 500 else 1.0
-            da = dm * scale
+            dm = dm * scale
+        else:
+            scale = 1.0
+        if a.depth_src == "moge":
+            da = dm
             db = splat_forward(da, Ca, Cb, f, W, H)
         else:
-            da, db, scale = dep[ka], dep[kb], 1.0
-        warped, vis, mag = warp_prev(src, da, db, Ca, Cb, f, W, H)
-        sky = (da == 0) & (db == 0)                 # 하늘 = 무한원: 같은 화소
+            da, db = dep[ka], dep[kb]
+        warped, vis, mag, (u, v) = warp_prev(src, da, db, Ca, Cb, f, W, H)
+        if a.depth_src == "hybrid":
+            # 계획(대리)과 실제(그림)가 맞는 곳만 보존한다. 옮기는 기하는 대리 — 표류하지 않는다.
+            img_sky = ~valid | (dm <= 0) | (dm > a.sky_far)
+            prx_sky = dep[ka] == 0
+            ratio = np.where((dm > 0) & (dep[ka] > 0), dm / np.maximum(dep[ka], 1e-6), 0)
+            agree_a = (~img_sky & ~prx_sky & (np.abs(np.log(np.maximum(ratio, 1e-6))) < np.log(a.agree))) | (img_sky & prx_sky)
+            ag = ndimage.map_coordinates(agree_a.astype(np.float64), [np.clip(v, 0, H - 1), np.clip(u, 0, W - 1)], order=0) > 0.5
+            vis = vis & ag
+            sky = (dep[ka] == 0) & (db == 0) & img_sky      # 둘 다 하늘이라고 하는 곳만 무한원으로
+        else:
+            sky = (da == 0) & (db == 0)                     # 하늘 = 무한원: 같은 화소
         warped[sky] = src[sky]
         vis = vis | sky
         mag = np.where(sky, 1.0, mag)
@@ -198,11 +218,11 @@ def main():
         wf["ks"]["inputs"]["latent_image"] = ["nm", 0]
         fn = kfgen.wait(kfgen.post(wf))[0]
         shutil.copy(kfgen.COMFY_DIR / "output" / fn, out / f"{n}.png")
-        s = {"wp": n, "w": cb["w_mean"], "vis": float(vis.mean()), "sky": float(sky.mean()), "scale": scale, "mag_med": float(np.median(mag[vis])) if vis.any() else 0,
+        s = {"wp": n, "w": cb["w_mean"], "agree_a": float(agree_a.mean()) if agree_a is not None else None, "vis": float(vis.mean()), "sky": float(sky.mean()), "scale": scale, "mag_med": float(np.median(mag[vis])) if vis.any() else 0,
              "mask_mean": float(m.mean())}
         stats.append(s)
         tiles.append((f"{n} w={cb['w_mean']:.2f}", Image.open(out / f"{n}.png")))
-        print(f"{n} 옮김 {s['vis']:.0%} (하늘 {s['sky']:.0%}) 축척 {scale:.2f} 확대 {s['mag_med']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
+        print(f"{n} 옮김 {s['vis']:.0%} (하늘 {s['sky']:.0%}) 축척 {scale:.2f} 일치 {s['agree_a'] if s['agree_a'] is None else round(s['agree_a'], 2)} 확대 {s['mag_med']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
     tiles.append(("B 입구 (3DGS)", Image.open(rd / "ends" / "B_head.png")))
 
     kfgen_tiles_sheet(tiles, out / "strip.jpg")
