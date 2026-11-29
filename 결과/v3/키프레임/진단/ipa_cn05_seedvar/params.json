@@ -1,0 +1,23 @@
+{
+ "tag": "ipa_cn05_seedvar",
+ "renders": "unity/out",
+ "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+ "ckpt": "RealVisXL_V5.0_fp16.safetensors",
+ "controlnet": "controlnet-union-sdxl-promax.safetensors",
+ "clip_vision": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+ "ipadapter": "ip-adapter-plus_sdxl_vit-h.safetensors",
+ "ipa": 0.5,
+ "depth_strength": 0.5,
+ "seg_strength": 0.5,
+ "cn_end": 0.5,
+ "steps": 30,
+ "cfg": 5.0,
+ "seed": 7,
+ "seed_step": 1,
+ "use": [
+  "depth",
+  "segment"
+ ],
+ "wps": "",
+ "neg_extra": ""
+}

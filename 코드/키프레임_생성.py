@@ -6,7 +6,8 @@
   형태:  ControlNet union (promax) 두 번 — depth(대리 세계 깊이) + segment(ADE20K 색 분할)
   내용:  A·B 텍스트 조건을 그 지점의 w 로 섞는다 (ConditioningAverage, A 쪽 비율 = w)
   외관:  (선택, --ipa) A 출구·B 입구 3DGS 렌더를 IP-Adapter 참조로 — 무게 w·s 와 (1−w)·s (계획 ④′)
-  시드:  모든 웨이포인트에 같은 시드 (키프레임끼리 화풍을 맞춘다)
+  시드:  기본은 모든 웨이포인트에 같은 시드 (키프레임끼리 화풍을 맞춘다).
+         --seed-step 1 이면 seed + k — 가설 R4 시험: 같은 시드가 '화면 공간 복사' 를 만드는가
 결과는 unity/out/kf/<tag>/wpNN.png 와, A 출구 | wp00…wpNN | B 입구 를 한 줄로 붙인 strip.jpg.
 
 전제: ComfyUI 가 127.0.0.1:8188 에 떠 있다 (RealVisXL V5.0, controlnet-union-sdxl-promax,
@@ -52,7 +53,7 @@ def wait(pid, timeout=600):
     raise TimeoutError(pid)
 
 
-def workflow(a, depth_name, seg_name, w, prefix):
+def workflow(a, depth_name, seg_name, w, prefix, seed):
     wf = {
         "ckpt": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": a.ckpt}},
         "tA": {"class_type": "CLIPTextEncode", "inputs": {"text": PROMPT_A, "clip": ["ckpt", 1]}},
@@ -68,7 +69,8 @@ def workflow(a, depth_name, seg_name, w, prefix):
         "apD": {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["mix", 0], "negative": ["neg", 0],
                 "control_net": ["cnD", 0], "image": ["imgD", 0], "strength": a.depth_strength,
                 "start_percent": 0.0, "end_percent": a.cn_end}},
-        "apS": {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["apD", 0], "negative": ["apD", 1],
+        "apS": {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["apD", 0] if "depth" in a.use else ["mix", 0],
+                "negative": ["apD", 1] if "depth" in a.use else ["neg", 0],
                 "control_net": ["cnS", 0], "image": ["imgS", 0], "strength": a.seg_strength,
                 "start_percent": 0.0, "end_percent": a.cn_end}},
         "lat": {"class_type": "EmptyLatentImage", "inputs": {"width": 1024, "height": 576, "batch_size": 1}},
@@ -91,8 +93,14 @@ def workflow(a, depth_name, seg_name, w, prefix):
                 "weight_type": "linear", "combine_embeds": "concat", "start_at": 0.0, "end_at": 1.0,
                 "embeds_scaling": "V only", "clip_vision": ["cv", 0]}}
             model = [key, 0]
-    wf["ks"] = {"class_type": "KSampler", "inputs": {"model": model, "positive": ["apS", 0], "negative": ["apS", 1],
-                "latent_image": ["lat", 0], "seed": a.seed, "steps": a.steps, "cfg": a.cfg,
+    last = "apS" if "segment" in a.use else ("apD" if "depth" in a.use else None)
+    if "segment" not in a.use:
+        del wf["apS"], wf["cnS"], wf["imgS"]
+    if "depth" not in a.use:
+        del wf["apD"], wf["cnD"], wf["imgD"]
+    pos, neg = ([last, 0], [last, 1]) if last else (["mix", 0], ["neg", 0])
+    wf["ks"] = {"class_type": "KSampler", "inputs": {"model": model, "positive": pos, "negative": neg,
+                "latent_image": ["lat", 0], "seed": seed, "steps": a.steps, "cfg": a.cfg,
                 "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}}
     return wf
 
@@ -113,8 +121,12 @@ def main():
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--cfg", type=float, default=5.0)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--seed-step", type=int, default=0, help="웨이포인트 k 의 시드 = seed + k·step (0 = 모두 같은 시드)")
+    ap.add_argument("--use", default="depth,segment", help="ControlNet 조건: depth,segment / depth / segment / none (가설 R1 시험용)")
+    ap.add_argument("--wps", default="", help="이 웨이포인트만 (예: 1,3). 비우면 전부")
     ap.add_argument("--neg-extra", default="", help="부정 프롬프트에 덧붙일 것 (예: ', ocean, sea' — 실제 B 에는 바다가 안 보인다)")
     a = ap.parse_args()
+    a.use = [u for u in a.use.split(",") if u in ("depth", "segment")]
 
     rd = Path(a.renders)
     spec = json.load(open(a.spec, encoding="utf-8"))
@@ -127,12 +139,15 @@ def main():
 
     t0 = time.time()
     tiles = [("A 출구 (3DGS)", Image.open(rd / "ends" / "A_tail.png"))]
+    only = {int(v) for v in a.wps.split(",") if v}
     for c in spec["cameras"]:
+        if only and c["k"] not in only:
+            continue
         n = f"wp{c['k']:02d}"
         shutil.copy(rd / f"{n}_depth_cn.png", inp / f"{n}_depth_cn.png")
         shutil.copy(rd / f"{n}_seg.png", inp / f"{n}_seg.png")
         w = c["w_mean"]
-        pid = post(workflow(a, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", w, f"v3kf_{a.tag}_{n}"))
+        pid = post(workflow(a, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", w, f"v3kf_{a.tag}_{n}", a.seed + c["k"] * a.seed_step))
         fn = wait(pid)[0]
         shutil.copy(COMFY_DIR / "output" / fn, out / f"{n}.png")
         tiles.append((f"{n} w={w:.2f}", Image.open(out / f"{n}.png")))
