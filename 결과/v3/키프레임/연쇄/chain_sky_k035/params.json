@@ -1,0 +1,108 @@
+{
+ "args": {
+  "tag": "chain_sky_k035",
+  "base": "ipa_cn05",
+  "keep": 0.35,
+  "stretch": 0.7,
+  "feather": 4.0,
+  "renders": "unity/out",
+  "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+  "seed_step": 1,
+  "depth_src": "proxy"
+ },
+ "gen": {
+  "tag": "ipa_cn05",
+  "renders": "unity/out",
+  "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+  "ckpt": "RealVisXL_V5.0_fp16.safetensors",
+  "controlnet": "controlnet-union-sdxl-promax.safetensors",
+  "clip_vision": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+  "ipadapter": "ip-adapter-plus_sdxl_vit-h.safetensors",
+  "ipa": 0.5,
+  "depth_strength": 0.5,
+  "seg_strength": 0.5,
+  "cn_end": 0.5,
+  "steps": 30,
+  "cfg": 5.0,
+  "seed": 7,
+  "neg_extra": ", ocean, sea, water",
+  "use": [
+   "depth",
+   "segment"
+  ]
+ },
+ "steps": [
+  {
+   "wp": "wp01",
+   "w": 0.998802770894175,
+   "vis": 0.7356652153862847,
+   "sky": 0.025032891167534724,
+   "scale": 1.0,
+   "mag_med": 2.3618312282866327,
+   "mask_mean": 0.7430659050497996
+  },
+  {
+   "wp": "wp02",
+   "w": 0.9951887810028136,
+   "vis": 0.8304104275173612,
+   "sky": 0.016135321723090276,
+   "scale": 1.0,
+   "mag_med": 2.041199345587877,
+   "mask_mean": 0.7025028471243322
+  },
+  {
+   "wp": "wp03",
+   "w": 0.902881556130249,
+   "vis": 0.5352071126302084,
+   "sky": 0.029354519314236112,
+   "scale": 1.0,
+   "mag_med": 2.037605751081026,
+   "mask_mean": 0.8022493807621657
+  },
+  {
+   "wp": "wp04",
+   "w": 0.6553433162767535,
+   "vis": 0.6528574625651041,
+   "sky": 0.1481594509548611,
+   "scale": 1.0,
+   "mag_med": 1.4696985397473084,
+   "mask_mean": 0.6779129092203962
+  },
+  {
+   "wp": "wp05",
+   "w": 0.34358673606262224,
+   "vis": 0.9238196478949653,
+   "sky": 0.3236355251736111,
+   "scale": 1.0,
+   "mag_med": 1.2639821074139233,
+   "mask_mean": 0.5011624216993427
+  },
+  {
+   "wp": "wp06",
+   "w": 0.12267915841727206,
+   "vis": 0.7820824517144097,
+   "sky": 0.3394809299045139,
+   "scale": 1.0,
+   "mag_med": 1.227168448012356,
+   "mask_mean": 0.5910874875398311
+  },
+  {
+   "wp": "wp07",
+   "w": 0.017447070099033016,
+   "vis": 0.9177517361111112,
+   "sky": 0.4170413547092014,
+   "scale": 1.0,
+   "mag_med": 1.3497156768273315,
+   "mask_mean": 0.5443528310763487
+  },
+  {
+   "wp": "wp08",
+   "w": 0.008625177501452452,
+   "vis": 0.9430084228515625,
+   "sky": 0.4178110758463542,
+   "scale": 1.0,
+   "mag_med": 1.4646279602945456,
+   "mask_mean": 0.5495506353379316
+  }
+ ]
+}

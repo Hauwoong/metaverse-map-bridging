@@ -12,8 +12,16 @@
   조건     ControlNet depth+segment, 텍스트 w 섞기, IP-Adapter 는 키프레임_생성.py 와 같은 워크플로를 그대로 쓴다.
   시드     seed + k (고정 시드의 '화면 공간 복사' 를 빼고 순수하게 연쇄 효과만 잰다)
 
-wp00 은 --base 구성의 키프레임을 그대로 쓰고 wp01 부터 연쇄한다. 이미 알려진 한계: 생성된 그림이 대리 세계에 없는
-나무를 그렸다면 그 나무는 땅 깊이로 옮겨져 번진다 (그림 깊이 ≠ 대리 깊이).
+wp00 은 --base 구성의 키프레임을 그대로 쓰고 wp01 부터 연쇄한다.
+
+깊이 (--depth-src)
+  proxy  대리 세계 깊이로 옮긴다 (첫 시험). 그림이 대리 세계에 없는 나무를 그렸다면 그 나무가 땅 깊이로 옮겨져
+         뭉개진다 — 마스크의 보존 영역이 대리 나무 윤곽 그대로였다 (11/30 문제 2).
+  moge   그림 자체의 깊이: k 키프레임을 MoGe-2 로 재고(코드/깊이_MoGe.py, WSL), 대리 세계의 땅(흙·모래·풀·길)
+         화소에서 중앙 비율로 축척을 맞춘다. k 의 점을 k+1 로 앞으로 찍어(z-버퍼, 작은 틈은 최소 필터로 메움)
+         k+1 의 깊이를 만들고, 그것으로 위와 같이 역방향으로 옮긴다.
+하늘 = 무한원 (11/30 문제 4): 카메라가 회전 없이 전진만 하므로 무한히 먼 점은 같은 화소에 머문다.
+  k 에서 하늘(깊이 없음)이고 k+1 에서도 앞에 아무것도 찍히지 않은 화소는 같은 화소를 가져오고 keep 강도로 둔다.
 
 실행 (ComfyUI 내장 파이썬 — scipy 가 있다):
   C:/Users/a0103/ComfyUI_windows_portable/python_embeded/python.exe 코드/키프레임_연쇄.py --tag chain_k035 --keep 0.35
@@ -53,6 +61,56 @@ def warp_prev(src, da, db, Ca, Cb, f, W, H, tol=0.05):
     return out, vis, mag
 
 
+def free_comfy():
+    """MoGe 를 돌리기 전에 ComfyUI 가 쥔 VRAM 을 비운다 (16 GB 중 12 GB 를 쥐고 있다)."""
+    import urllib.request
+    req = urllib.request.Request(kfgen.COMFY + "/free", json.dumps({"unload_models": True, "free_memory": True}).encode(),
+                                 {"Content-Type": "application/json"})
+    urllib.request.urlopen(req).read()
+
+
+def moge_depth(png, fov_x):
+    import subprocess
+    free_comfy()
+    win = str(Path(png).resolve()).replace("\\", "/")
+    wsl = "/mnt/" + win[0].lower() + win[2:]
+    code = HERE.resolve().as_posix()
+    code = "/mnt/" + code[0].lower() + code[2:] + "/깊이_MoGe.py"
+    subprocess.run(["wsl.exe", "-d", "Ubuntu-24.04", "--", "/home/hauwoong/venv/moge/bin/python", code,
+                    "--fov-x", f"{fov_x:.3f}", wsl], check=True, capture_output=True)
+    z = np.load(str(png) + ".moge.npz")
+    return z["depth"].astype(np.float64), z["mask"]
+
+
+def ground_mask(seg_png, pal):
+    seg = np.asarray(Image.open(seg_png).convert("RGB")).astype(np.int16)
+    m = np.zeros(seg.shape[:2], bool)
+    for name in ("earth", "sand", "grass", "path"):
+        m |= (np.abs(seg - np.array(pal[name])).sum(-1) == 0)
+    return m
+
+
+def splat_forward(da, Ca, Cb, f, W, H, fill=5):
+    """k 의 점을 k+1 로 앞으로 찍어 k+1 깊이를 만든다 (가까운 점이 이김). 0 = 아무것도 없음."""
+    vv, uu = np.mgrid[0:H, 0:W].astype(np.float64)
+    cx, cy = W / 2, H / 2
+    ok = da > 0
+    P = np.stack([Ca[0] + da, Ca[1] - (uu - cx) / f * da, Ca[2] - (vv - cy) / f * da], -1)[ok]
+    r = P - Cb
+    z = r[:, 0]
+    u = np.round(f * (-r[:, 1]) / np.maximum(z, 1e-6) + cx).astype(int)
+    v = np.round(f * (-r[:, 2]) / np.maximum(z, 1e-6) + cy).astype(int)
+    k = (z > 0.1) & (u >= 0) & (u < W) & (v >= 0) & (v < H)
+    u, v, z = u[k], v[k], z[k]
+    order = np.argsort(-z)                      # 먼 것부터 써서 가까운 것이 덮는다
+    db = np.full((H, W), np.inf)
+    db[v[order], u[order]] = z[order]
+    filled = ndimage.minimum_filter(db, size=fill)
+    db = np.where(np.isfinite(db), db, filled)
+    db[~np.isfinite(db)] = 0
+    return db
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tag", required=True)
@@ -63,6 +121,7 @@ def main():
     ap.add_argument("--renders", default="unity/out")
     ap.add_argument("--spec", default="unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json")
     ap.add_argument("--seed-step", type=int, default=1)
+    ap.add_argument("--depth-src", choices=["proxy", "moge"], default="moge")
     a = ap.parse_args()
 
     rd = Path(a.renders)
@@ -76,6 +135,8 @@ def main():
     cams = sorted(spec["cameras"], key=lambda c: c["k"])
     dep = {c["k"]: np.fromfile(rd / f"wp{c['k']:02d}_depth.f32", "<f4").reshape(H, W)[::-1].astype(np.float64) for c in cams}
 
+    pal = {p["name"]: (p["r"], p["g"], p["b"]) for p in spec["palette"]}
+    fov_x = float(np.degrees(2 * np.arctan(W / (2 * f))))
     inp = kfgen.COMFY_DIR / "input" / "v3kf"
     inp.mkdir(parents=True, exist_ok=True)
     for fn in ("A_tail.png", "B_head.png"):
@@ -94,7 +155,20 @@ def main():
         n = f"wp{kb:02d}"
         src = np.asarray(Image.open(out / f"wp{ka:02d}.png").convert("RGB").resize((W, H), Image.LANCZOS), np.float64)
         Ca, Cb = (np.array([c["x"], c["y"], c["z"]]) for c in (ca, cb))
-        warped, vis, mag = warp_prev(src, dep[ka], dep[kb], Ca, Cb, f, W, H)
+        if a.depth_src == "moge":
+            dm, valid = moge_depth(out / f"wp{ka:02d}.png", fov_x)
+            g_ = ground_mask(rd / f"wp{ka:02d}_seg.png", pal) & valid & (dep[ka] > 0) & (dm > 0)
+            g_[: H // 2] = False
+            scale = float(np.median(dep[ka][g_] / dm[g_])) if g_.sum() > 500 else 1.0
+            da = dm * scale
+            db = splat_forward(da, Ca, Cb, f, W, H)
+        else:
+            da, db, scale = dep[ka], dep[kb], 1.0
+        warped, vis, mag = warp_prev(src, da, db, Ca, Cb, f, W, H)
+        sky = (da == 0) & (db == 0)                 # 하늘 = 무한원: 같은 화소
+        warped[sky] = src[sky]
+        vis = vis | sky
+        mag = np.where(sky, 1.0, mag)
 
         # 빈 곳은 가장 가까운 옮긴 화소로 채워 둔다 (강도 1.0 이라 내용은 다시 그려지고, 색 출발점만 준다)
         if vis.any():
@@ -124,11 +198,11 @@ def main():
         wf["ks"]["inputs"]["latent_image"] = ["nm", 0]
         fn = kfgen.wait(kfgen.post(wf))[0]
         shutil.copy(kfgen.COMFY_DIR / "output" / fn, out / f"{n}.png")
-        s = {"wp": n, "w": cb["w_mean"], "vis": float(vis.mean()), "mag_med": float(np.median(mag[vis])) if vis.any() else 0,
+        s = {"wp": n, "w": cb["w_mean"], "vis": float(vis.mean()), "sky": float(sky.mean()), "scale": scale, "mag_med": float(np.median(mag[vis])) if vis.any() else 0,
              "mask_mean": float(m.mean())}
         stats.append(s)
         tiles.append((f"{n} w={cb['w_mean']:.2f}", Image.open(out / f"{n}.png")))
-        print(f"{n} 옮김 {s['vis']:.0%} 확대 {s['mag_med']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
+        print(f"{n} 옮김 {s['vis']:.0%} (하늘 {s['sky']:.0%}) 축척 {scale:.2f} 확대 {s['mag_med']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
     tiles.append(("B 입구 (3DGS)", Image.open(rd / "ends" / "B_head.png")))
 
     kfgen_tiles_sheet(tiles, out / "strip.jpg")

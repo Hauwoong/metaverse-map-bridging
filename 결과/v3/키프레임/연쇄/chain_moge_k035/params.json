@@ -1,0 +1,108 @@
+{
+ "args": {
+  "tag": "chain_moge_k035",
+  "base": "ipa_cn05",
+  "keep": 0.35,
+  "stretch": 0.7,
+  "feather": 4.0,
+  "renders": "unity/out",
+  "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+  "seed_step": 1,
+  "depth_src": "moge"
+ },
+ "gen": {
+  "tag": "ipa_cn05",
+  "renders": "unity/out",
+  "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+  "ckpt": "RealVisXL_V5.0_fp16.safetensors",
+  "controlnet": "controlnet-union-sdxl-promax.safetensors",
+  "clip_vision": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+  "ipadapter": "ip-adapter-plus_sdxl_vit-h.safetensors",
+  "ipa": 0.5,
+  "depth_strength": 0.5,
+  "seg_strength": 0.5,
+  "cn_end": 0.5,
+  "steps": 30,
+  "cfg": 5.0,
+  "seed": 7,
+  "neg_extra": ", ocean, sea, water",
+  "use": [
+   "depth",
+   "segment"
+  ]
+ },
+ "steps": [
+  {
+   "wp": "wp01",
+   "w": 0.998802770894175,
+   "vis": 0.7517479790581597,
+   "sky": 0.016593085394965276,
+   "scale": 0.9091032339206628,
+   "mag_med": 2.271001610804412,
+   "mask_mean": 0.7591961942135702
+  },
+  {
+   "wp": "wp02",
+   "w": 0.9951887810028136,
+   "vis": 0.8714158799913194,
+   "sky": 0.011091444227430556,
+   "scale": 1.3384196344409676,
+   "mag_med": 2.154372813102795,
+   "mask_mean": 0.6976380228843981
+  },
+  {
+   "wp": "wp03",
+   "w": 0.902881556130249,
+   "vis": 0.8385128445095487,
+   "sky": 0.0004374186197916667,
+   "scale": 1.3803724025422714,
+   "mag_med": 1.9753010790888859,
+   "mask_mean": 0.71219631601456
+  },
+  {
+   "wp": "wp04",
+   "w": 0.6553433162767535,
+   "vis": 0.8826734754774306,
+   "sky": 0.0030975341796875,
+   "scale": 1.4731305261383607,
+   "mag_med": 1.6687996586495275,
+   "mask_mean": 0.6248368459144831
+  },
+  {
+   "wp": "wp05",
+   "w": 0.34358673606262224,
+   "vis": 0.9139506022135416,
+   "sky": 0.0002865261501736111,
+   "scale": 2.668647516599439,
+   "mag_med": 1.2511392002308992,
+   "mask_mean": 0.4809197684538044
+  },
+  {
+   "wp": "wp06",
+   "w": 0.12267915841727206,
+   "vis": 0.9245707194010416,
+   "sky": 0.003058539496527778,
+   "scale": 3.546600759966863,
+   "mag_med": 1.5674805376290748,
+   "mask_mean": 0.5784844480183423
+  },
+  {
+   "wp": "wp07",
+   "w": 0.017447070099033016,
+   "vis": 0.7812991672092013,
+   "sky": 0.008355034722222222,
+   "scale": 4.973232270400614,
+   "mag_med": 1.8969362170079187,
+   "mask_mean": 0.6863713321007577
+  },
+  {
+   "wp": "wp08",
+   "w": 0.008625177501452452,
+   "vis": 0.8628251817491319,
+   "sky": 0.014375474717881944,
+   "scale": 2.737593987593113,
+   "mag_med": 2.286103312180791,
+   "mask_mean": 0.6893712697141763
+  }
+ ]
+}
