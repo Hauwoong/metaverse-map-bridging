@@ -1,0 +1,91 @@
+{
+ "args": {
+  "tag": "chain_k035",
+  "base": "ipa_cn05",
+  "keep": 0.35,
+  "stretch": 0.7,
+  "feather": 4.0,
+  "renders": "unity/out",
+  "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+  "seed_step": 1
+ },
+ "gen": {
+  "tag": "ipa_cn05",
+  "renders": "unity/out",
+  "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+  "ckpt": "RealVisXL_V5.0_fp16.safetensors",
+  "controlnet": "controlnet-union-sdxl-promax.safetensors",
+  "clip_vision": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+  "ipadapter": "ip-adapter-plus_sdxl_vit-h.safetensors",
+  "ipa": 0.5,
+  "depth_strength": 0.5,
+  "seg_strength": 0.5,
+  "cn_end": 0.5,
+  "steps": 30,
+  "cfg": 5.0,
+  "seed": 7,
+  "neg_extra": ", ocean, sea, water",
+  "use": [
+   "depth",
+   "segment"
+  ]
+ },
+ "steps": [
+  {
+   "wp": "wp01",
+   "w": 0.998802770894175,
+   "vis": 0.71063232421875,
+   "mag_med": 2.385688795010343,
+   "mask_mean": 0.7585480268530209
+  },
+  {
+   "wp": "wp02",
+   "w": 0.9951887810028136,
+   "vis": 0.8142751057942709,
+   "mag_med": 2.0529207017891493,
+   "mask_mean": 0.7126136193469399
+  },
+  {
+   "wp": "wp03",
+   "w": 0.902881556130249,
+   "vis": 0.5058525933159722,
+   "mag_med": 2.080868883182875,
+   "mask_mean": 0.8200807985575325
+  },
+  {
+   "wp": "wp04",
+   "w": 0.6553433162767535,
+   "vis": 0.5046980116102431,
+   "mag_med": 1.6247091033606635,
+   "mask_mean": 0.7727929827098643
+  },
+  {
+   "wp": "wp05",
+   "w": 0.34358673606262224,
+   "vis": 0.6001841227213541,
+   "mag_med": 1.5313924214568664,
+   "mask_mean": 0.7116959411027304
+  },
+  {
+   "wp": "wp06",
+   "w": 0.12267915841727206,
+   "vis": 0.4426015218098958,
+   "mag_med": 1.7227234384786325,
+   "mask_mean": 0.8110058617490373
+  },
+  {
+   "wp": "wp07",
+   "w": 0.017447070099033016,
+   "vis": 0.5007103814019097,
+   "mag_med": 2.0485583400700618,
+   "mask_mean": 0.8151317048312142
+  },
+  {
+   "wp": "wp08",
+   "w": 0.008625177501452452,
+   "vis": 0.5251973470052084,
+   "mag_med": 2.378124237806277,
+   "mask_mean": 0.8208856282451323
+  }
+ ]
+}
