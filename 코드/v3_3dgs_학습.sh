@@ -18,6 +18,11 @@ DL=~/data/dl3dv
 RUN=~/data/runs_v3
 LOG=~/data/v3_train.log
 TRIES=3
+# 결과 폴더 이름. 예: TAG=run2 bash v3_3dgs_학습.sh A
+#   🔴 시작할 때 이 폴더를 지운다 (이어받기 불가) — 남겨 둘 결과가 있으면 TAG 를 바꿀 것.
+#   run1 = 무작위 초기화 (ply 없음, B 의 땅이 배경판처럼 학습됐다)
+#   run2 = DL3DV_초기점_만들기.py 로 붙인 SfM 점 초기화
+TAG=${TAG:-run1}
 declare -A SCENE=(
   [A]=4K/1dd87b9e7aecf331960bf0a702a7110a3599fe8e919008f68dbb159cfdd31784   # 49 숲 비탈 산길
   [B]=3K/721fecd89f6e29527dafb19cbb05a925ce91df44c2ae4778116a08d20c6ab8b6   # 1  마른 평원
@@ -36,7 +41,7 @@ for S in "${@:-A B}"; do
   for S in $S; do
   D="$DL/${SCENE[$S]}"
   N=$(ls "$D/images_4" | wc -l)
-  OUT="$RUN/G_$S/splatfacto/run1"
+  OUT="$RUN/G_$S/splatfacto/$TAG"
   echo "" | tee -a "$LOG"
   say "---- G_$S  (프레임 $N, 960x540, $D) ----"
   T0=$SECONDS
@@ -48,7 +53,7 @@ for S in "${@:-A B}"; do
       --data "$D" \
       --output-dir "$RUN" \
       --experiment-name "G_$S" \
-      --timestamp run1 \
+      --timestamp "$TAG" \
       --vis tensorboard \
       --max-num-iterations 30000 \
       --steps-per-save 5000 \
@@ -74,6 +79,6 @@ done
 echo "" | tee -a "$LOG"
 say "================ 결과 ================"
 for S in A B; do
-  say "  G_$S  $(ls "$RUN/G_$S/splatfacto/run1/nerfstudio_models/"*.ckpt 2>/dev/null | sort | tail -1)"
+  say "  G_$S  $(ls "$RUN/G_$S/splatfacto/$TAG/nerfstudio_models/"*.ckpt 2>/dev/null | sort | tail -1)"
 done
 say "끝"
