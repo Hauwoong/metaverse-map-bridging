@@ -65,7 +65,12 @@ def proxy_mode(a):
     W, H = R["width"], R["height"]
     fy = (H / 2) / np.tan(np.radians(R["vfov_deg"] / 2))
     K = (fy, fy, W / 2, H / 2)
-    cams = {c["k"]: np.array([c["x"], c["y"], c["z"]]) for c in spec["cameras"]}
+    views = []
+    for c in sorted(spec["cameras"], key=lambda c: c["k"]):
+        views.append((f"wp{c['k']:02d}", c))
+        if a.substeps:      # 중간 걸음 연쇄: 웨이포인트 사이 카메라까지 이웃 쌍으로 잰다 (≈2 m)
+            views += [(s_["name"], s_) for s_ in spec.get("substeps", []) if s_["k0"] == c["k"]]
+    cams = {n: np.array([c["x"], c["y"], c["z"]]) for n, c in views}
     fwd, right, down = np.array([1.0, 0, 0]), np.array([0, -1.0, 0]), np.array([0, 0, -1.0])
 
     def to_world(C, uu, vv, d, K):
@@ -80,29 +85,29 @@ def proxy_mode(a):
         return fx * (rel @ right) / np.maximum(z, 1e-6) + cx, fy_ * (rel @ down) / np.maximum(z, 1e-6) + cy, z
 
     def dep(k):
-        return np.fromfile(Path(a.renders) / f"wp{k:02d}_depth.f32", dtype="<f4").reshape(H, W)[::-1]
+        return np.fromfile(Path(a.renders) / f"{k}_depth.f32", dtype="<f4").reshape(H, W)[::-1]
 
-    ks = sorted(cams)
+    ks = [n for n, _ in views]
     rows = []
     for tag in ["proxy"] + a.tags.split(","):
         for k0, k1 in zip(ks[:-1], ks[1:]):
             if tag == "proxy":
-                ii, jj = (Path(a.renders) / f"wp{k0:02d}_seg.png", Path(a.renders) / f"wp{k1:02d}_seg.png")
+                ii, jj = (Path(a.renders) / f"{k0}_seg.png", Path(a.renders) / f"{k1}_seg.png")
             else:
-                ii, jj = (Path(a.renders) / "kf" / tag / f"wp{k0:02d}.png", Path(a.renders) / "kf" / tag / f"wp{k1:02d}.png")
+                ii, jj = (Path(a.renders) / "kf" / tag / f"{k0}.png", Path(a.renders) / "kf" / tag / f"{k1}.png")
             gi, gj = gray(ii, (W, H)), gray(jj, (W, H))
             wj, vis = warp_pair(dep(k0), dep(k1), K, K, cams[k0], cams[k1], to_world, to_cam, gj)
             z_w = local_zncc(gi, wj, vis)
             z_0 = local_zncc(gi, gj, vis)
             dist = float(np.linalg.norm(cams[k1] - cams[k0]))
-            rows.append({"tag": tag, "pair": f"wp{k0:02d}-{k1:02d}", "dist_m": dist, "overlap": float(vis.mean()),
+            rows.append({"tag": tag, "pair": f"{k0}-{k1}", "dist_m": dist, "overlap": float(vis.mean()),
                          "zncc_warp": z_w, "zncc_nowarp": z_0})
-    out = Path(a.renders) / "kf" / "consistency.json"
+    out = Path(a.renders) / "kf" / ("consistency_sub.json" if a.substeps else "consistency.json")
     json.dump(rows, open(out, "w", encoding="utf-8"), indent=1)
     for tag in dict.fromkeys(r["tag"] for r in rows):
         rs = [r for r in rows if r["tag"] == tag]
         print(f"### {tag}: 평균 ZNCC 옮김 {np.nanmean([r['zncc_warp'] for r in rs]):.3f} / 안 옮김 {np.nanmean([r['zncc_nowarp'] for r in rs]):.3f}")
-        print("   " + " | ".join(f"{r['pair'][2:]} {r['dist_m']:.0f}m 겹침{r['overlap']:.0%} {r['zncc_warp']:.2f}/{r['zncc_nowarp']:.2f}" for r in rs))
+        print("   " + " | ".join(f"{r['pair'].replace('wp', '')} {r['dist_m']:.0f}m 겹침{r['overlap']:.0%} {r['zncc_warp']:.2f}/{r['zncc_nowarp']:.2f}" for r in rs))
     print("→", out)
 
 
@@ -173,6 +178,7 @@ def main():
     p.add_argument("--renders", default="unity/out")
     p.add_argument("--spec", default="unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json")
     p.add_argument("--tags", default="text,text_cn05,ipa_cn05")
+    p.add_argument("--substeps", action="store_true", help="중간 걸음 카메라까지 이웃 쌍으로 (키프레임_연쇄.py --substeps 결과용)")
     r = sub.add_parser("real")
     r.add_argument("--run", required=True)
     r.add_argument("--scale-json", default="결과/v3/지면/A/sweep_scale.json")

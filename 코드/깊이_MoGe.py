@@ -19,13 +19,14 @@ MODEL = "Ruicheng/moge-2-vitl-normal"
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("images", nargs="+")
+    ap.add_argument("images", nargs="*")
+    ap.add_argument("--serve", action="store_true", help="표준 입력으로 경로를 한 줄씩 받아 처리하고 'ok' 를 낸다 (모델을 한 번만 올린다)")
     ap.add_argument("--fov-x", type=float, required=True)
     ap.add_argument("--model", default=MODEL)
     a = ap.parse_args()
     from moge.model.v2 import MoGeModel
     net = MoGeModel.from_pretrained(a.model).cuda().eval()
-    for p in a.images:
+    def one(p):
         img = Image.open(p).convert("RGB")
         t = torch.tensor(np.asarray(img) / 255.0, dtype=torch.float32, device="cuda").permute(2, 0, 1)
         with torch.no_grad():
@@ -35,6 +36,16 @@ def main():
         dep[~msk | ~np.isfinite(dep)] = 0
         np.savez_compressed(p + ".moge.npz", depth=dep, mask=msk)
         print(f"{p}: 유효 {msk.mean():.0%}, 깊이 중앙 {np.median(dep[msk]):.1f} m", file=sys.stderr)
+
+    for p in a.images:
+        one(p)
+    if a.serve:
+        print("ready", flush=True)
+        for line in sys.stdin:
+            p = line.strip()
+            if p:
+                one(p)
+                print("ok", flush=True)
 
 
 if __name__ == "__main__":

@@ -25,9 +25,10 @@ public static class ProxyWorldBuilder
     [Serializable] class Part_ { public string kind; public float cx, cy, cz, ax, ay, az, fx, fy, fz, sx, sy, sz; }
     [Serializable] class Tree_ { public float x, y, z, w, height; public string kind; public Part_[] parts; }
     [Serializable] class Cam_ { public int k; public float x, y, z, yaw_deg, pitch_deg, w_center, w_mean; }
+    [Serializable] class Sub_ { public string name; public int k0; public float x, y, z, yaw_deg, pitch_deg, w_center, w_mean; }
     [Serializable] class Intr_ { public int width, height; public float vfov_deg; }
     [Serializable] class Pal_ { public string name; public int r, g, b; }
-    [Serializable] class Spec_ { public int version; public Terrain_ terrain; public Tree_[] trees; public Cam_[] cameras; public Intr_ intrinsics; public Pal_[] palette; }
+    [Serializable] class Spec_ { public int version; public Terrain_ terrain; public Tree_[] trees; public Cam_[] cameras; public Sub_[] substeps; public Intr_ intrinsics; public Pal_[] palette; }
 
     static Vector3 ToUnity(float x, float y, float z) => new Vector3(-y, z, x);
 
@@ -182,6 +183,9 @@ public static class ProxyWorldBuilder
             var rot = Quaternion.Euler(-c.pitch_deg, -c.yaw_deg, 0);
             Shot($"wp{c.k:D2}", pos, rot);
         }
+        if (s.substeps != null)   // 웨이포인트 사이 중간 카메라 (키프레임 연쇄의 짧은 걸음)
+            foreach (var c in s.substeps)
+                Shot(c.name, ToUnity(c.x, c.y, c.z), Quaternion.Euler(-c.pitch_deg, -c.yaw_deg, 0));
         // 확인용: 위에서 비스듬히 내려다본 전경
         var mid = ToUnity((s.terrain.path_x0 + s.terrain.path_x1) * 0.5f, 0, s.terrain.zmax);
         Shot("overview", mid + new Vector3(0, 45, -45), Quaternion.Euler(40, 0, 0));

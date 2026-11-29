@@ -10,7 +10,9 @@
   강도     Differential Diffusion 의 부드러운 마스크 = 화소별 다시 그리기 강도
              빈 곳(가림·화면 밖·하늘) 1.0 / 확대 ≥ 2 배 --stretch / 확대 ≤ 1.2 배 --keep (그 사이 선형)
   조건     ControlNet depth+segment, 텍스트 w 섞기, IP-Adapter 는 키프레임_생성.py 와 같은 워크플로를 그대로 쓴다.
-  시드     seed + k (고정 시드의 '화면 공간 복사' 를 빼고 순수하게 연쇄 효과만 잰다)
+  걸음     --substeps 면 웨이포인트 사이 중간 카메라(≈2 m)를 거쳐 간다. 8 m 를 한 번에 건너면 화면 대부분이 새로
+           보이거나 2 배 넘게 늘어나 다시 그려진다 (11/30, 평균 강도 ≈0.8). 대신 걸음 수가 4 배 — 누적과 맞바꾼다.
+  시드     seed + 걸음 번호 (고정 시드의 '화면 공간 복사' 를 빼고 순수하게 연쇄 효과만 잰다)
 
 wp00 은 --base 구성의 키프레임을 그대로 쓰고 wp01 부터 연쇄한다.
 
@@ -72,15 +74,27 @@ def free_comfy():
     urllib.request.urlopen(req).read()
 
 
+def _wsl(path):
+    w = Path(path).resolve().as_posix()
+    return "/mnt/" + w[0].lower() + w[2:]
+
+
+_MOGE = None
+
+
 def moge_depth(png, fov_x):
+    """MoGe 일꾼(WSL)을 한 번 띄워 두고 경로를 보낸다 — 걸음마다 모델을 다시 올리면 걸음당 ~25 초가 더 든다."""
     import subprocess
+    global _MOGE
     free_comfy()
-    win = str(Path(png).resolve()).replace("\\", "/")
-    wsl = "/mnt/" + win[0].lower() + win[2:]
-    code = HERE.resolve().as_posix()
-    code = "/mnt/" + code[0].lower() + code[2:] + "/깊이_MoGe.py"
-    subprocess.run(["wsl.exe", "-d", "Ubuntu-24.04", "--", "/home/hauwoong/venv/moge/bin/python", code,
-                    "--fov-x", f"{fov_x:.3f}", wsl], check=True, capture_output=True)
+    if _MOGE is None:
+        _MOGE = subprocess.Popen(["wsl.exe", "-d", "Ubuntu-24.04", "--", "/home/hauwoong/venv/moge/bin/python",
+                                  _wsl(HERE / "깊이_MoGe.py"), "--fov-x", f"{fov_x:.3f}", "--serve"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+        assert _MOGE.stdout.readline().strip() == "ready"
+    _MOGE.stdin.write(_wsl(png) + "\n")
+    _MOGE.stdin.flush()
+    assert _MOGE.stdout.readline().strip() == "ok"
     z = np.load(str(png) + ".moge.npz")
     return z["depth"].astype(np.float64), z["mask"]
 
@@ -124,6 +138,7 @@ def main():
     ap.add_argument("--renders", default="unity/out")
     ap.add_argument("--spec", default="unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json")
     ap.add_argument("--seed-step", type=int, default=1)
+    ap.add_argument("--substeps", action="store_true", help="웨이포인트 사이 중간 걸음으로 연쇄한다 (사양 substeps)")
     ap.add_argument("--depth-src", choices=["proxy", "moge", "hybrid"], default="hybrid")
     ap.add_argument("--agree", type=float, default=1.35, help="hybrid: 그림 깊이/대리 깊이 비가 이 배 안이면 '맞음'")
     ap.add_argument("--sky-far", type=float, default=300.0, help="hybrid: 그림 깊이가 이보다 멀면 하늘로 본다 (m)")
@@ -138,7 +153,16 @@ def main():
     W, H = R["width"], R["height"]
     f = (H / 2) / np.tan(np.radians(R["vfov_deg"] / 2))
     cams = sorted(spec["cameras"], key=lambda c: c["k"])
-    dep = {c["k"]: np.fromfile(rd / f"wp{c['k']:02d}_depth.f32", "<f4").reshape(H, W)[::-1].astype(np.float64) for c in cams}
+    for c in cams:
+        c["name"] = f"wp{c['k']:02d}"
+    views = list(cams)
+    if a.substeps:                                   # 웨이포인트 사이 중간 걸음 (사양의 substeps, 이름 wpKK_sJ)
+        subs = spec.get("substeps", [])
+        views = []
+        for c in cams:
+            views.append(c)
+            views += [s_ for s_ in subs if s_["k0"] == c["k"]]
+    dep = {v["name"]: np.fromfile(rd / f"{v['name']}_depth.f32", "<f4").reshape(H, W)[::-1].astype(np.float64) for v in views}
 
     pal = {p["name"]: (p["r"], p["g"], p["b"]) for p in spec["palette"]}
     fov_x = float(np.degrees(2 * np.arctan(W / (2 * f))))
@@ -155,15 +179,15 @@ def main():
              (f"wp{k0:02d} ({a.base})", Image.open(out / f"wp{k0:02d}.png"))]
     stats = []
     t0 = time.time()
-    for ca, cb in zip(cams[:-1], cams[1:]):
-        ka, kb = ca["k"], cb["k"]
-        n = f"wp{kb:02d}"
-        src = np.asarray(Image.open(out / f"wp{ka:02d}.png").convert("RGB").resize((W, H), Image.LANCZOS), np.float64)
+    for i, (ca, cb) in enumerate(zip(views[:-1], views[1:]), 1):
+        ka, kb = ca["name"], cb["name"]
+        n = kb
+        src = np.asarray(Image.open(out / f"{ka}.png").convert("RGB").resize((W, H), Image.LANCZOS), np.float64)
         Ca, Cb = (np.array([c["x"], c["y"], c["z"]]) for c in (ca, cb))
         agree_a = None
         if a.depth_src in ("moge", "hybrid"):
-            dm, valid = moge_depth(out / f"wp{ka:02d}.png", fov_x)
-            g_ = ground_mask(rd / f"wp{ka:02d}_seg.png", pal) & valid & (dep[ka] > 0) & (dm > 0)
+            dm, valid = moge_depth(out / f"{ka}.png", fov_x)
+            g_ = ground_mask(rd / f"{ka}_seg.png", pal) & valid & (dep[ka] > 0) & (dm > 0)
             g_[: H // 2] = False
             scale = float(np.median(dep[ka][g_] / dm[g_])) if g_.sum() > 500 else 1.0
             dm = dm * scale
@@ -205,7 +229,7 @@ def main():
         shutil.copy(rd / f"{n}_seg.png", inp / f"{n}_seg.png")
 
         wf = kfgen.workflow(g, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", cb["w_mean"], f"v3kf_{a.tag}_{n}",
-                            g.seed + kb * a.seed_step)
+                            g.seed + i * a.seed_step)
         wf |= {
             "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_warp.png"}},
             "imgM": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_mask.png"}},
@@ -221,7 +245,8 @@ def main():
         s = {"wp": n, "w": cb["w_mean"], "agree_a": float(agree_a.mean()) if agree_a is not None else None, "vis": float(vis.mean()), "sky": float(sky.mean()), "scale": scale, "mag_med": float(np.median(mag[vis])) if vis.any() else 0,
              "mask_mean": float(m.mean())}
         stats.append(s)
-        tiles.append((f"{n} w={cb['w_mean']:.2f}", Image.open(out / f"{n}.png")))
+        if "k" in cb:                                # 줄 그림에는 웨이포인트만
+            tiles.append((f"{n} w={cb['w_mean']:.2f}", Image.open(out / f"{n}.png")))
         print(f"{n} 옮김 {s['vis']:.0%} (하늘 {s['sky']:.0%}) 축척 {scale:.2f} 일치 {s['agree_a'] if s['agree_a'] is None else round(s['agree_a'], 2)} 확대 {s['mag_med']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
     tiles.append(("B 입구 (3DGS)", Image.open(rd / "ends" / "B_head.png")))
 

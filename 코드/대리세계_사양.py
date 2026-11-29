@@ -20,6 +20,8 @@ Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWo
             🔴 v2 의 '굵은 줄기 + 공 2~3개' 는 ControlNet 을 세게 걸면 우산·빗자루 나무를 강제했고(R1),
                약하게 걸면 그림 나무와 대리 나무가 어긋나 연쇄가 그 자리를 보존하지 못했다 (전이 구간 나무 일치 0.05~0.22).
   cameras   웨이포인트마다 길 위 --eye m 높이, 진행 방향(+x)을 본다. field.json 의 웨이포인트 그대로.
+  substeps  웨이포인트 사이 중간 카메라 (--substep m 이하 간격, 이름 wpKK_sJ). 키프레임 연쇄가 8 m 를 한 번에
+            건너면 화면 대부분이 새로 보이거나 2 배 넘게 늘어난다 (11/30) — 짧은 걸음으로 나눠 건넌다.
   palette   분할 렌더 색 = ADE20K 색표 (ControlNet union 'segment' 가 이 색표로 학습됐다)
 
 좌표 (🔴 좌표계가 셋이라 여기 한 곳에서만 정한다 — 계획 v3.11 위험 2)
@@ -175,6 +177,7 @@ def main():
     ap.add_argument("--pad-front", type=float, default=60.0, help="B 입구 너머로 늘릴 길이 (m)")
     ap.add_argument("--ground-up", type=int, default=4, help="지면 종류 지도 해상도 배수 (경계 계단 줄이기)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--substep", type=float, default=2.0, help="웨이포인트 사이 중간 카메라 최대 간격 (m), 0 이면 없음")
     a = ap.parse_args()
 
     from scipy.ndimage import zoom
@@ -237,6 +240,19 @@ def main():
                      "yaw_deg": 0.0, "pitch_deg": 0.0, "w_center": wp["w_center"], "w_mean": wp["w_mean"],
                      "e": wp["e"]})
 
+    subs = []
+    if a.substep > 0:
+        for c0, c1 in zip(cams[:-1], cams[1:]):
+            n = int(np.ceil((c1["x"] - c0["x"]) / a.substep))
+            for j in range(1, n):
+                t = j / n
+                xs = c0["x"] + t * (c1["x"] - c0["x"])
+                ix = int(np.clip(np.round((xs - x[0]) / dx), 0, len(x) - 1))
+                subs.append({"name": f"wp{c0['k']:02d}_s{j}", "k0": c0["k"], "x": float(xs), "y": 0.0,
+                             "z": float(Z[iy0, ix]) + a.eye, "yaw_deg": 0.0, "pitch_deg": 0.0,
+                             "w_center": float(W[iy0, ix]),
+                             "w_mean": float(c0["w_mean"] + t * (c1["w_mean"] - c0["w_mean"]))})
+
     # Unity 의 JsonUtility 는 2차원 배열·사전을 못 읽는다 → 격자는 이진 파일로, JSON 은 평평한 배열만.
     #   <out>.heights.f32  float32 (ny, nx), 행 = y (왼쪽 +, y0 부터), 열 = x
     #   <out>.ground.u8    uint8   (ny, nx), 0 = earth(A 쪽), 1 = sand(B 쪽)
@@ -256,6 +272,7 @@ def main():
                     "ground_classes": ["earth", "sand"]},
         "trees": trees,
         "cameras": [{k: v for k, v in c.items() if k != "e"} for c in cams],
+        "substeps": subs,
         "intrinsics": {"width": 1024, "height": 576, "vfov_deg": 50.0},
         "palette": [{"name": n, "r": c[0], "g": c[1], "b": c[2]} for n, c in ADE.items()],
     }
@@ -268,7 +285,7 @@ def main():
     nA = sum(t["w"] > 0.5 for t in trees)
     print(f"지형 {len(x)}×{len(y)} 칸 ({x[-1] - x[0]:.0f} m × {y[-1] - y[0]:.0f} m, 지면 지도 {ground.shape[1]}×{ground.shape[0]}), 높이 {Z.min():.1f}~{Z.max():.1f} m, "
           f"가로 경사 {np.degrees(np.arctan(cA)):+.1f}° → {np.degrees(np.arctan(cB)):+.1f}°")
-    print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}, B 쪽 남길 확률 {p_tree_B:.2f}), 카메라 {len(cams)}대")
+    print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}, B 쪽 남길 확률 {p_tree_B:.2f}), 카메라 {len(cams)}대 + 중간 {len(subs)}대")
     for x0_, x1_ in [(-a.pad_back, 0), (0, 15), (15, 30), (30, 45), (45, L), (L, L + a.pad_front)]:
         n = sum(x0_ <= t["x"] < x1_ for t in trees)
         print(f"  x {x0_:5.0f}~{x1_:4.0f} m: 나무 {n:4d}")
