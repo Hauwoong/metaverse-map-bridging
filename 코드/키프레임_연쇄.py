@@ -8,7 +8,11 @@
   옮기기   k+1 화소를 k+1 대리 깊이로 3D 에 올려 k 에 투영, k 깊이와 5% 안에서 맞으면(가림 아님) k 에서 표본을 뜬다.
   확대율   전진하면 k 의 내용이 늘어나서 온다: 선형 확대 = z_k / d_{k+1}. 2 배 넘으면 흐린 줄무늬 (11/27 결함).
   강도     Differential Diffusion 의 부드러운 마스크 = 화소별 다시 그리기 강도
-             빈 곳(가림·화면 밖·하늘) 1.0 / 확대 ≥ 2 배 --stretch / 확대 ≤ 1.2 배 --keep (그 사이 선형)
+             빈 곳(가림·화면 밖·하늘) 1.0 / 확대 ≥ --mag-hi(2) 배 --stretch / 확대 ≤ --mag-lo(1.2) 배 --keep (그 사이 선형)
+  누적     --cum (12/01): 확대를 이번 걸음 것이 아니라 '마지막으로 새로 그린 뒤 누적된 확대' 로 본다. 누적 지도를
+           연쇄를 따라 옮겨 이번 확대를 곱하고, 강도 m 으로 다시 그린 화소는 누적^(1−m) 으로 되돌린다.
+           중간 걸음에서 걸음마다 1.1~1.3 배라 늘 '보존' 에 걸려 발밑이 흐르던 것 (11/30 keep 0.1) 의 대응.
+           실측: 중간 강도로는 흐림이 안 걷힌다 — --mag-hi 1.5 --stretch 0.9 에서야 깨끗해진다 (계획 12/01).
   조건     ControlNet depth+segment, 텍스트 w 섞기, IP-Adapter 는 키프레임_생성.py 와 같은 워크플로를 그대로 쓴다.
   걸음     --substeps 면 웨이포인트 사이 중간 카메라(≈2 m)를 거쳐 간다. 8 m 를 한 번에 건너면 화면 대부분이 새로
            보이거나 2 배 넘게 늘어나 다시 그려진다 (11/30, 평균 강도 ≈0.8). 대신 걸음 수가 4 배 — 누적과 맞바꾼다.
@@ -142,6 +146,10 @@ def main():
     ap.add_argument("--depth-src", choices=["proxy", "moge", "hybrid"], default="hybrid")
     ap.add_argument("--agree", type=float, default=1.35, help="hybrid: 그림 깊이/대리 깊이 비가 이 배 안이면 '맞음'")
     ap.add_argument("--sky-far", type=float, default=300.0, help="hybrid: 그림 깊이가 이보다 멀면 하늘로 본다 (m)")
+    ap.add_argument("--cum", action="store_true",
+                    help="누적 확대 지도 (12/01): 강도를 이번 걸음 확대가 아니라 '마지막으로 새로 그린 뒤 누적된 확대' 로 정한다")
+    ap.add_argument("--mag-lo", type=float, default=1.2, help="이 확대 이하면 keep 강도")
+    ap.add_argument("--mag-hi", type=float, default=2.0, help="이 확대 이상이면 stretch 강도")
     a = ap.parse_args()
 
     rd = Path(a.renders)
@@ -178,6 +186,7 @@ def main():
     tiles = [("A 출구 (3DGS)", Image.open(rd / "ends" / "A_tail.png")),
              (f"wp{k0:02d} ({a.base})", Image.open(out / f"wp{k0:02d}.png"))]
     stats = []
+    cum = {f"wp{k0:02d}": np.ones((H, W))}          # 누적 확대 지도: 화소마다 마지막으로 새로 그린 뒤 늘어난 배율
     t0 = time.time()
     for i, (ca, cb) in enumerate(zip(views[:-1], views[1:]), 1):
         ka, kb = ca["name"], cb["name"]
@@ -218,9 +227,19 @@ def main():
         if vis.any():
             idx = ndimage.distance_transform_edt(~vis, return_distances=False, return_indices=True)
             warped = warped[idx[0], idx[1]]
-        t = np.clip((mag - 1.2) / (2.0 - 1.2), 0, 1)
+        if a.cum:
+            # 11/30 keep 0.1 의 실패: 걸음마다 확대 1.1~1.3 배라 늘 '보존' 에 걸려, 4 걸음이면 2.4 배 늘어난 것이 그대로
+            # 남아 발밑이 흘렀다. k 의 누적 배율을 같은 대응으로 옮겨 와 이번 확대를 곱한다. 하늘은 같은 화소.
+            carried = ndimage.map_coordinates(cum[ka], [np.clip(v, 0, H - 1), np.clip(u, 0, W - 1)], order=1)
+            carried = np.where(sky, cum[ka], carried)
+            stretch = np.where(vis, carried * mag, 1.0)
+        else:
+            stretch = mag
+        t = np.clip((stretch - a.mag_lo) / (a.mag_hi - a.mag_lo), 0, 1)
         m = np.where(vis, a.keep + (a.stretch - a.keep) * t, 1.0)
         m = np.where(vis, ndimage.gaussian_filter(m, a.feather), 1.0)   # 빈 곳은 1 로 두고, 보존 영역만 경계를 부드럽게
+        # 강도 m 으로 다시 그린 화소는 그만큼 새것이 된다: 누적^(1−m) — m=1 이면 1 로, m=0 이면 그대로
+        cum[kb] = np.where(vis, np.maximum(stretch, 1.0) ** (1.0 - m), 1.0)
         Image.fromarray(np.clip(warped, 0, 255).astype(np.uint8)).save(out / f"{n}_warp.png")
         Image.fromarray((m * 255).astype(np.uint8)).save(out / f"{n}_mask.png")
         shutil.copy(out / f"{n}_warp.png", inp / f"chain_{a.tag}_{n}_warp.png")
@@ -243,11 +262,13 @@ def main():
         fn = kfgen.wait(kfgen.post(wf))[0]
         shutil.copy(kfgen.COMFY_DIR / "output" / fn, out / f"{n}.png")
         s = {"wp": n, "w": cb["w_mean"], "agree_a": float(agree_a.mean()) if agree_a is not None else None, "vis": float(vis.mean()), "sky": float(sky.mean()), "scale": scale, "mag_med": float(np.median(mag[vis])) if vis.any() else 0,
-             "mask_mean": float(m.mean())}
+             "mask_mean": float(m.mean()),
+             "cum_med": float(np.median(stretch[vis])) if vis.any() else 0,
+             "cum_p90": float(np.percentile(stretch[vis], 90)) if vis.any() else 0}
         stats.append(s)
         if "k" in cb:                                # 줄 그림에는 웨이포인트만
             tiles.append((f"{n} w={cb['w_mean']:.2f}", Image.open(out / f"{n}.png")))
-        print(f"{n} 옮김 {s['vis']:.0%} (하늘 {s['sky']:.0%}) 축척 {scale:.2f} 일치 {s['agree_a'] if s['agree_a'] is None else round(s['agree_a'], 2)} 확대 {s['mag_med']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
+        print(f"{n} 옮김 {s['vis']:.0%} (하늘 {s['sky']:.0%}) 축척 {scale:.2f} 일치 {s['agree_a'] if s['agree_a'] is None else round(s['agree_a'], 2)} 확대 {s['mag_med']:.2f} 누적 {s['cum_med']:.2f}/{s['cum_p90']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
     tiles.append(("B 입구 (3DGS)", Image.open(rd / "ends" / "B_head.png")))
 
     kfgen_tiles_sheet(tiles, out / "strip.jpg")
