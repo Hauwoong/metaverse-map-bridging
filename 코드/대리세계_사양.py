@@ -30,6 +30,8 @@ Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWo
             --calib-only 면 빌더가 이것만 렌더한다 (대리세계_보정.py 가 쓴다).
   substeps  웨이포인트 사이 중간 카메라 (--substep m 이하 간격, 이름 wpKK_sJ). 키프레임 연쇄가 8 m 를 한 번에
             건너면 화면 대부분이 새로 보이거나 2 배 넘게 늘어난다 (11/30) — 짧은 걸음으로 나눠 건넌다.
+  sides     정면 카메라(웨이포인트·중간)마다 좌·우로 --side-yaw 도 돌린 카메라 (이름 <정면>_L, <정면>_R, base = 정면 이름).
+            연쇄가 정면 한 장뿐이면 3DGS 다리 구간이 레일이 된다 (v3.12) — 같은 자리 정면과 직전 걸음 옆 뷰에서 옮겨 그린다.
   palette   분할 렌더 색 = ADE20K 색표 (ControlNet union 'segment' 가 이 색표로 학습됐다)
 
 좌표 (🔴 좌표계가 셋이라 여기 한 곳에서만 정한다 — 계획 v3.11 위험 2)
@@ -186,6 +188,7 @@ def main():
     ap.add_argument("--ground-up", type=int, default=4, help="지면 종류 지도 해상도 배수 (경계 계단 줄이기)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--substep", type=float, default=2.0, help="웨이포인트 사이 중간 카메라 최대 간격 (m), 0 이면 없음")
+    ap.add_argument("--side-yaw", type=float, default=45.0, help="좌·우 뷰 회전 (도), 0 이면 없음. 가로 화각 79° 라 45° 면 정면과 43 %% 겹친다")
     ap.add_argument("--calib", default=None, help="보정값 json (대리세계_보정.py 출력): rho_A, rho_B, palm_A, palm_B")
     ap.add_argument("--rho-a", type=float, default=None, help="A 쪽 나무 남길 확률 (보정값보다 우선)")
     ap.add_argument("--rho-b", type=float, default=None, help="B 쪽 나무 남길 확률 (보정값보다 우선)")
@@ -315,6 +318,15 @@ def main():
                              "w_center": float(W[iy0, ix]),
                              "w_mean": float(c0["w_mean"] + t * (c1["w_mean"] - c0["w_mean"]))})
 
+    sides = []
+    if a.side_yaw > 0:
+        for c in sorted(cams + subs, key=lambda c: c["x"]):
+            base = c.get("name", f"wp{c.get('k', 0):02d}")
+            for tag, sgn in (("L", 1), ("R", -1)):
+                sides.append({"name": f"{base}_{tag}", "base": base, "k0": c.get("k", c.get("k0")), "x": c["x"], "y": c["y"],
+                              "z": c["z"], "yaw_deg": sgn * a.side_yaw, "pitch_deg": 0.0,
+                              "w_center": c["w_center"], "w_mean": c["w_mean"]})
+
     # Unity 의 JsonUtility 는 2차원 배열·사전을 못 읽는다 → 격자는 이진 파일로, JSON 은 평평한 배열만.
     #   <out>.heights.f32  float32 (ny, nx), 행 = y (왼쪽 +, y0 부터), 열 = x
     #   <out>.ground.u8    uint8   (ny, nx), 0 = earth(A 쪽), 1 = sand(B 쪽), 2 = path (길 띠)
@@ -335,6 +347,7 @@ def main():
         "trees": trees,
         "cameras": [{k: v for k, v in c.items() if k not in ("e", "w_comp")} for c in cams],
         "substeps": subs,
+        "sides": sides,
         "calib": calib,
         "calib_only": 1 if a.calib_only else 0,
         "intrinsics": {"width": 1024, "height": 576, "vfov_deg": 50.0},
@@ -352,7 +365,7 @@ def main():
     print(f"지형 {len(x)}×{len(y)} 칸 ({x[-1] - x[0]:.0f} m × {y[-1] - y[0]:.0f} m, 지면 지도 {ground.shape[1]}×{ground.shape[0]}), 높이 {Z.min():.1f}~{Z.max():.1f} m, "
           f"가로 경사 {np.degrees(np.arctan(cA)):+.1f}° → {np.degrees(np.arctan(cB)):+.1f}°")
     print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}), "
-          f"카메라 {len(cams)}대 + 중간 {len(subs)}대 + 보정 {len(calib)}대" + (" — 보정 카메라만 렌더" if a.calib_only else ""))
+          f"카메라 {len(cams)}대 + 중간 {len(subs)}대 + 좌우 {len(sides)}대 + 보정 {len(calib)}대" + (" — 보정 카메라만 렌더" if a.calib_only else ""))
     for x0_, x1_ in [(-a.pad_back, 0), (0, 15), (15, 30), (30, 45), (45, L), (L, L + a.pad_front)]:
         n = sum(x0_ <= t["x"] < x1_ for t in trees)
         print(f"  x {x0_:5.0f}~{x1_:4.0f} m: 나무 {n:4d}")

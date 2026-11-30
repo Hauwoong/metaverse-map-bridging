@@ -70,6 +70,37 @@ def warp_prev(src, da, db, Ca, Cb, f, W, H, tol=0.05):
     return out, vis, mag, (u, v)
 
 
+def yaw_R(yaw_deg):
+    """카메라 축(앞, 왼쪽, 위) → 사양 세계 (x, y, z). yaw 는 왼쪽(+y) 으로 돌면 양수 (빌더와 같다)."""
+    c, s = np.cos(np.radians(yaw_deg)), np.sin(np.radians(yaw_deg))
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def warp_general(src, da, db, Ca, Cb, ya, yb, f, W, H, tol=0.05):
+    """warp_prev 의 일반형 — 두 카메라의 yaw 가 달라도 된다 (좌·우 뷰). 확대는 거리 비 |P−Ca|/|P−Cb|
+    (회전만이면 1). 무한원(하늘)은 회전만으로 옮긴 좌표 (ui, vi) 를 따로 돌려준다."""
+    vv, uu = np.mgrid[0:H, 0:W].astype(np.float64)
+    cx, cy = W / 2, H / 2
+    Ra, Rb = yaw_R(ya), yaw_R(yb)
+    rays = np.stack([np.ones_like(uu), -(uu - cx) / f, -(vv - cy) / f], -1)
+    P = Cb + (rays * db[..., None]) @ Rb.T
+    r = (P - Ca) @ Ra
+    z = r[..., 0]
+    u = f * (-r[..., 1]) / np.maximum(z, 1e-6) + cx
+    v = f * (-r[..., 2]) / np.maximum(z, 1e-6) + cy
+    inb = (db > 0) & (z > 0) & (u >= 0) & (u <= W - 1) & (v >= 0) & (v <= H - 1)
+    cu, cv = np.clip(u, 0, W - 1), np.clip(v, 0, H - 1)
+    dz = ndimage.map_coordinates(da, [cv, cu], order=0)
+    vis = inb & (np.abs(dz - z) < tol * z)
+    out = np.stack([ndimage.map_coordinates(src[..., c], [cv, cu], order=1) for c in range(3)], -1)
+    mag = np.where(vis, np.linalg.norm(P - Ca, axis=-1) / np.maximum(np.linalg.norm(P - Cb, axis=-1), 1e-6), 0.0)
+    d = rays @ Rb.T @ Ra
+    ui = f * (-d[..., 1]) / np.maximum(d[..., 0], 1e-6) + cx
+    vi = f * (-d[..., 2]) / np.maximum(d[..., 0], 1e-6) + cy
+    ok_inf = (d[..., 0] > 0) & (ui >= 0) & (ui <= W - 1) & (vi >= 0) & (vi <= H - 1)
+    return out, vis, mag, (u, v), (ui, vi, ok_inf)
+
+
 def free_comfy():
     """MoGe 를 돌리기 전에 ComfyUI 가 쥔 VRAM 을 비운다 (16 GB 중 12 GB 를 쥐고 있다)."""
     import urllib.request
@@ -90,6 +121,10 @@ def moge_depth(png, fov_x):
     """MoGe 일꾼(WSL)을 한 번 띄워 두고 경로를 보낸다 — 걸음마다 모델을 다시 올리면 걸음당 ~25 초가 더 든다."""
     import subprocess
     global _MOGE
+    cache = Path(str(png) + ".moge.npz")
+    if cache.exists() and cache.stat().st_mtime >= Path(png).stat().st_mtime:   # 정면 연쇄 때 이미 잰 그림
+        z = np.load(cache)
+        return z["depth"].astype(np.float64), z["mask"]
     free_comfy()
     if _MOGE is None:
         _MOGE = subprocess.Popen(["wsl.exe", "-d", "Ubuntu-24.04", "--", "/home/hauwoong/venv/moge/bin/python",
@@ -150,6 +185,11 @@ def main():
                     help="누적 확대 지도 (12/01): 강도를 이번 걸음 확대가 아니라 '마지막으로 새로 그린 뒤 누적된 확대' 로 정한다")
     ap.add_argument("--mag-lo", type=float, default=1.2, help="이 확대 이하면 keep 강도")
     ap.add_argument("--mag-hi", type=float, default=2.0, help="이 확대 이상이면 stretch 강도")
+    ap.add_argument("--sides", action="store_true", help="정면 연쇄 뒤에 좌·우 뷰도 연쇄한다 (사양 sides)")
+    ap.add_argument("--sides-only", action="store_true", help="정면은 이미 있는 --tag 결과를 쓰고 좌·우 뷰만 그린다")
+    ap.add_argument("--side-colormatch", type=int, default=1, help="좌·우 뷰: 뒤 출처 색을 겹친 화소로 앞 출처에 맞춘다 (0 = 끔)")
+    ap.add_argument("--side-seam", type=float, default=0.6, help="좌·우 뷰: 출처 경계 띠의 최소 다시 그리기 강도 (0 = 끔)")
+    ap.add_argument("--side-seam-px", type=int, default=12, help="출처 경계 띠 반폭 (px)")
     a = ap.parse_args()
 
     rd = Path(a.renders)
@@ -180,6 +220,9 @@ def main():
         shutil.copy(rd / "ends" / fn, inp / fn)
     out = rd / "kf" / a.tag
     out.mkdir(parents=True, exist_ok=True)
+    if a.sides_only:
+        side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x)
+        return
 
     k0 = cams[0]["k"]
     shutil.copy(rd / "kf" / a.base / f"wp{k0:02d}.png", out / f"wp{k0:02d}.png")
@@ -240,6 +283,7 @@ def main():
         m = np.where(vis, ndimage.gaussian_filter(m, a.feather), 1.0)   # 빈 곳은 1 로 두고, 보존 영역만 경계를 부드럽게
         # 강도 m 으로 다시 그린 화소는 그만큼 새것이 된다: 누적^(1−m) — m=1 이면 1 로, m=0 이면 그대로
         cum[kb] = np.where(vis, np.maximum(stretch, 1.0) ** (1.0 - m), 1.0)
+        np.save(out / f"{kb}_cum.npy", cum[kb].astype(np.float16))     # 좌·우 뷰 단계가 이어받는다
         Image.fromarray(np.clip(warped, 0, 255).astype(np.uint8)).save(out / f"{n}_warp.png")
         Image.fromarray((m * 255).astype(np.uint8)).save(out / f"{n}_mask.png")
         shutil.copy(out / f"{n}_warp.png", inp / f"chain_{a.tag}_{n}_warp.png")
@@ -274,6 +318,133 @@ def main():
     kfgen_tiles_sheet(tiles, out / "strip.jpg")
     json.dump({"args": vars(a), "gen": vars(g), "steps": stats}, open(out / "params.json", "w"), indent=1, default=str)
     print("→", out / "strip.jpg", f"총 {time.time() - t0:.0f}s")
+    if a.sides:
+        side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x)
+
+
+def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
+    """좌·우 뷰 연쇄 (v3.12 '지금 데이터셋에 빠진 것: 옆 방향').
+
+    옆 뷰 b (자리 p, yaw ±θ) 는 두 곳에서 옮겨 온다 — 우선순위 순서로 채운다.
+      1. 같은 자리 정면 p (회전만, 이미 정면 연쇄로 그려졌다) — 3DGS 에서 같은 순간에 함께 보이므로 가장 먼저 맞춘다
+      2. 직전 자리 같은 쪽 옆 뷰 (전진) — 옆 뷰끼리의 일관성
+    옮긴 화소의 강도·누적 확대·hybrid 일치 검사·하늘(무한원, 회전으로 옮김)은 정면 연쇄와 같은 규칙.
+    """
+    fronts = {c["name"] if "name" in c else f"wp{c['k']:02d}": c for c in spec["cameras"] + spec.get("substeps", [])}
+    sides = sorted(spec.get("sides", []), key=lambda s_: (s_["x"], s_["name"][-1]))
+    assert sides, "사양에 sides 가 없다 — 대리세계_사양.py --side-yaw 로 다시 짓는다"
+    dep = {}
+
+    def depth(n):
+        if n not in dep:
+            dep[n] = np.fromfile(rd / f"{n}_depth.f32", "<f4").reshape(H, W)[::-1].astype(np.float64)
+        return dep[n]
+
+    def cam_of(n):
+        c = fronts.get(n) or next(s_ for s_ in sides if s_["name"] == n)
+        return np.array([c["x"], c["y"], c["z"]]), float(c.get("yaw_deg", 0.0))
+
+    def source(sn, b):
+        """sn 그림을 b 로 옮긴다 → warped, 보존 가능 vis, 누적 확대 stretch, sky"""
+        src = np.asarray(Image.open(out / f"{sn}.png").convert("RGB").resize((W, H), Image.LANCZOS), np.float64)
+        (Ca, ya), (Cb, yb) = cam_of(sn), cam_of(b["name"])
+        da, db = depth(sn), depth(b["name"])
+        dm, valid = moge_depth(out / f"{sn}.png", fov_x)
+        g_ = ground_mask(rd / f"{sn}_seg.png", pal) & valid & (da > 0) & (dm > 0)
+        g_[: H // 2] = False
+        dm = dm * (float(np.median(da[g_] / dm[g_])) if g_.sum() > 500 else 1.0)
+        warped, vis, mag, (u, v), (ui, vi, ok_inf) = warp_general(src, da, db, Ca, Cb, ya, yb, f, W, H)
+        img_sky = ~valid | (dm <= 0) | (dm > a.sky_far)
+        ratio = np.where((dm > 0) & (da > 0), dm / np.maximum(da, 1e-6), 0)
+        agree = (~img_sky & (da > 0) & (np.abs(np.log(np.maximum(ratio, 1e-6))) < np.log(a.agree))) | (img_sky & (da == 0))
+        cu, cv = np.clip(u, 0, W - 1), np.clip(v, 0, H - 1)
+        vis = vis & (ndimage.map_coordinates(agree.astype(np.float64), [cv, cu], order=0) > 0.5)
+        ciu, civ = np.clip(ui, 0, W - 1), np.clip(vi, 0, H - 1)
+        both_sky = ndimage.map_coordinates((img_sky & (da == 0)).astype(np.float64), [civ, ciu], order=0) > 0.5
+        sky = ok_inf & (db == 0) & both_sky
+        warped[sky] = np.stack([ndimage.map_coordinates(src[..., c], [civ, ciu], order=1) for c in range(3)], -1)[sky]
+        cf = out / f"{sn}_cum.npy"
+        cum_s = np.load(cf).astype(np.float64) if cf.exists() else np.ones((H, W))   # 옛 정면 결과에는 없다 → 1
+        carried = np.where(sky, ndimage.map_coordinates(cum_s, [civ, ciu], order=1),
+                           ndimage.map_coordinates(cum_s, [cv, cu], order=1))
+        vis = vis | sky
+        stretch = np.where(vis, carried * np.where(sky, 1.0, mag), 1.0)
+        return warped, vis, stretch, sky
+
+    stats, t0 = [], time.time()
+    prev = {}
+    for i, b in enumerate(sides):
+        n, tag_ = b["name"], b["name"][-1]
+        srcs = [b["base"]] + ([prev[tag_]] if tag_ in prev else [])
+        warped = np.zeros((H, W, 3))
+        vis = np.zeros((H, W), bool)
+        stretch = np.ones((H, W))
+        sky = np.zeros((H, W), bool)
+        cover, gains = [], []
+        sid = np.full((H, W), -1)                       # 화소마다 어느 출처에서 왔나
+        for j, sn in enumerate(srcs):                   # 앞 출처가 채운 화소는 덮지 않는다
+            w_, v_, s_, k_ = source(sn, b)
+            both = v_ & vis
+            if a.side_colormatch and both.sum() > 2000:
+                # 12/01: 정면·직전 옆이 같은 곳을 다른 노출로 그려 출처 경계에 세로 이음선이 생겼다 →
+                # 겹치는 화소의 채널별 평균 비로 뒤 출처를 앞 출처에 맞춘다
+                gain = warped[both].mean(0) / np.maximum(w_[both].mean(0), 1e-3)
+                gain = np.clip(gain, 0.7, 1.4)
+                w_ = w_ * gain
+                gains.append([round(float(x), 3) for x in gain])
+            new = v_ & ~vis
+            warped[new], stretch[new], sky[new] = w_[new], s_[new], k_[new]
+            sid[new] = j
+            vis |= new
+            cover.append(float(new.mean()))
+        if vis.any():
+            idx = ndimage.distance_transform_edt(~vis, return_distances=False, return_indices=True)
+            warped = warped[idx[0], idx[1]]
+        t = np.clip((stretch - a.mag_lo) / (a.mag_hi - a.mag_lo), 0, 1)
+        m = np.where(vis, a.keep + (a.stretch - a.keep) * t, 1.0)
+        if a.side_seam > 0:
+            # 출처가 바뀌는 경계 양쪽 띠는 a.side_seam 강도 이상으로 다시 그린다 (보존된 두 그림이 칼로 자른 듯 붙지 않게)
+            edge = np.zeros((H, W), bool)
+            edge[:, 1:] |= (sid[:, 1:] != sid[:, :-1]) & (sid[:, 1:] >= 0) & (sid[:, :-1] >= 0)
+            edge[1:, :] |= (sid[1:, :] != sid[:-1, :]) & (sid[1:, :] >= 0) & (sid[:-1, :] >= 0)
+            band = ndimage.binary_dilation(edge, iterations=a.side_seam_px)
+            m = np.where(band & vis, np.maximum(m, a.side_seam), m)
+        m = np.where(vis, ndimage.gaussian_filter(m, a.feather), 1.0)
+        np.save(out / f"{n}_cum.npy", np.where(vis, np.maximum(stretch, 1.0) ** (1.0 - m), 1.0).astype(np.float16))
+        Image.fromarray(np.clip(warped, 0, 255).astype(np.uint8)).save(out / f"{n}_warp.png")
+        Image.fromarray((m * 255).astype(np.uint8)).save(out / f"{n}_mask.png")
+        for src_, dst_ in ((out / f"{n}_warp.png", f"chain_{a.tag}_{n}_warp.png"), (out / f"{n}_mask.png", f"chain_{a.tag}_{n}_mask.png"),
+                           (rd / f"{n}_depth_cn.png", f"{n}_depth_cn.png"), (rd / f"{n}_seg.png", f"{n}_seg.png")):
+            shutil.copy(src_, inp / dst_)
+        wf = kfgen.workflow(g, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", b["w_mean"], f"v3kf_{a.tag}_{n}",
+                            g.seed + 5000 + i * a.seed_step)
+        wf |= {
+            "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_warp.png"}},
+            "imgM": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_mask.png"}},
+            "msk": {"class_type": "ImageToMask", "inputs": {"image": ["imgM", 0], "channel": "red"}},
+            "lat": {"class_type": "VAEEncode", "inputs": {"pixels": ["imgW", 0], "vae": ["ckpt", 2]}},
+            "nm": {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["lat", 0], "mask": ["msk", 0]}},
+            "dd": {"class_type": "DifferentialDiffusion", "inputs": {"model": wf["ks"]["inputs"]["model"]}},
+        }
+        wf["ks"]["inputs"]["model"] = ["dd", 0]
+        wf["ks"]["inputs"]["latent_image"] = ["nm", 0]
+        fn = kfgen.wait(kfgen.post(wf))[0]
+        shutil.copy(kfgen.COMFY_DIR / "output" / fn, out / f"{n}.png")
+        prev[tag_] = n
+        s = {"view": n, "sources": srcs, "cover": cover, "gain": gains, "vis": float(vis.mean()), "sky": float(sky.mean()),
+             "cum_med": float(np.median(stretch[vis])) if vis.any() else 0, "mask_mean": float(m.mean())}
+        stats.append(s)
+        print(f"{n} 옮김 {s['vis']:.0%} (정면 {cover[0]:.0%}" + (f", 직전 옆 {cover[1]:.0%}" if len(cover) > 1 else "")
+              + f", 하늘 {s['sky']:.0%}) 누적 {s['cum_med']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
+
+    rows = []                                           # 확인용: 웨이포인트마다 좌 | 정면 | 우
+    for c in spec["cameras"]:
+        fn_ = f"wp{c['k']:02d}"
+        rows += [(f"{fn_}_L", Image.open(out / f"{fn_}_L.png")), (f"{fn_} w={c['w_mean']:.2f}", Image.open(out / f"{fn_}.png")),
+                 (f"{fn_}_R", Image.open(out / f"{fn_}_R.png"))]
+    kfgen_tiles_sheet(rows, out / "sides_strip.jpg", cols=3)
+    json.dump({"args": vars(a), "steps": stats}, open(out / "sides_params.json", "w"), indent=1, default=str)
+    print("→", out / "sides_strip.jpg", f"총 {time.time() - t0:.0f}s")
 
 
 def kfgen_tiles_sheet(tiles, path, tw=512, th=288, cols=4):

@@ -30,7 +30,7 @@ public static class ProxyWorldBuilder
     // 보정 카메라 (v3.12): 실제 촬영의 화각·고개 각도로 A·B 끝을 렌더해 세계 매개변수를 맞춘다 (대리세계_보정.py)
     [Serializable] class Calib_ { public string name; public float x, y, z, yaw_deg, pitch_deg, vfov_deg; }
     [Serializable] class Pal_ { public string name; public int r, g, b; }
-    [Serializable] class Spec_ { public int version; public Terrain_ terrain; public Tree_[] trees; public Cam_[] cameras; public Sub_[] substeps; public Calib_[] calib; public int calib_only; public Intr_ intrinsics; public Pal_[] palette; }
+    [Serializable] class Spec_ { public int version; public Terrain_ terrain; public Tree_[] trees; public Cam_[] cameras; public Sub_[] substeps; public Sub_[] sides; public Calib_[] calib; public int calib_only; public Intr_ intrinsics; public Pal_[] palette; }
 
     static Vector3 ToUnity(float x, float y, float z) => new Vector3(-y, z, x);
 
@@ -204,6 +204,9 @@ public static class ProxyWorldBuilder
         }
         if (s.substeps != null)   // 웨이포인트 사이 중간 카메라 (키프레임 연쇄의 짧은 걸음)
             foreach (var c in s.substeps)
+                Shot(c.name, ToUnity(c.x, c.y, c.z), Quaternion.Euler(-c.pitch_deg, -c.yaw_deg, 0));
+        if (s.sides != null)      // 좌·우 뷰 (정면마다 ±yaw) — 3DGS 다리 구간이 레일이 되지 않게
+            foreach (var c in s.sides)
                 Shot(c.name, ToUnity(c.x, c.y, c.z), Quaternion.Euler(-c.pitch_deg, -c.yaw_deg, 0));
         // 확인용: 위에서 비스듬히 내려다본 전경
         var mid = ToUnity((s.terrain.path_x0 + s.terrain.path_x1) * 0.5f, 0, s.terrain.zmax);
