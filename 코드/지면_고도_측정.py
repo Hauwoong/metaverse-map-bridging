@@ -76,6 +76,15 @@ def load_poses(run):
     return c2w[order], [names[i] for i in order], cfg
 
 
+def camera_vfov_deg(cfg):
+    """학습 데이터 파서의 첫 카메라 세로 화각 (도). 대리 세계 보정 카메라를 실제 촬영과 맞출 때 쓴다 (v3.12 문제 5)."""
+    dpc = cfg.pipeline.datamanager.dataparser
+    dpc.data = cfg.pipeline.datamanager.data or dpc.data
+    cams = dpc.setup().get_dataparser_outputs(split="train").cameras
+    fy, h = float(cams.fy[0]), float(cams.height[0])
+    return float(np.degrees(2 * np.arctan(h / (2 * fy))))
+
+
 def ground_under(tree, pts, cam_xy, cam_z, rho, pct, min_pts=30):
     """카메라마다 아래 원기둥 안 가우시안 높이의 pct 백분위. 점이 모자라면 nan."""
     g = np.full(len(cam_xy), np.nan)
@@ -218,12 +227,17 @@ def main():
     Ps = np.stack([running(P[:, 0], win, np.mean), running(P[:, 1], win, np.mean)], 1)
     tang = np.gradient(Ps, axis=0)
     tang /= np.linalg.norm(tang, axis=1, keepdims=True) + 1e-12
+    # 카메라 앞 방향 (OpenGL: 카메라는 −z 를 본다) → 위쪽 정렬 좌표에서 고개 각도 (위 = +)
+    fwd = -(c2w[:, :3, 2] @ R.T)
+    fwd /= np.linalg.norm(fwd, axis=1, keepdims=True)
+    pitch = np.degrees(np.arcsin(np.clip(fwd[:, 2], -1, 1)))
     edges = {}
     for name, head in (("head", True), ("tail", False)):
         m = edge_mask(s, a.edge_m, head)
         k, _ = np.polyfit(s[m], terr[m], 1) if m.sum() >= 3 else (float("nan"), 0)
         kc, cen, prof = cross_slope(tree, pts, P, tang, np.where(m)[0], scale, a.along_m, a.lat_m, a.ground_pct)
         edges[name] = {"frames": int(m.sum()), "length_m": float(s[m][-1] - s[m][0]),
+                       "pitch_deg": float(np.mean(pitch[m])), "pitch_deg_std": float(np.std(pitch[m])),
                        "slope": float(k), "slope_deg": float(np.degrees(np.arctan(k))),
                        "cross_slope_left_up": kc, "cross_slope_deg": float(np.degrees(np.arctan(kc))),
                        "cross_profile": None if cen is None else {"lat_m": cen.tolist(),
@@ -241,6 +255,7 @@ def main():
                          "p90": float(np.nanpercentile(Hm, 90)), "missing": int(np.isnan(g).sum())},
         "step_m": step * scale, "n_posed": len(P), "n_images": n_img,
         "path_length_m": float(s[-1]), "rise_m": rise, "edge_m": a.edge_m, "edges": edges,
+        "vfov_deg": camera_vfov_deg(cfg),
         "profile": {"frame": names, "s_m": s.tolist(), "terrain_m": terr.tolist(),
                     "cam_m": (zc - zc[0] + (terr[0] + a.cam_height)).tolist()},
     }

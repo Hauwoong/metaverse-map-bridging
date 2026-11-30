@@ -27,8 +27,10 @@ public static class ProxyWorldBuilder
     [Serializable] class Cam_ { public int k; public float x, y, z, yaw_deg, pitch_deg, w_center, w_mean; }
     [Serializable] class Sub_ { public string name; public int k0; public float x, y, z, yaw_deg, pitch_deg, w_center, w_mean; }
     [Serializable] class Intr_ { public int width, height; public float vfov_deg; }
+    // 보정 카메라 (v3.12): 실제 촬영의 화각·고개 각도로 A·B 끝을 렌더해 세계 매개변수를 맞춘다 (대리세계_보정.py)
+    [Serializable] class Calib_ { public string name; public float x, y, z, yaw_deg, pitch_deg, vfov_deg; }
     [Serializable] class Pal_ { public string name; public int r, g, b; }
-    [Serializable] class Spec_ { public int version; public Terrain_ terrain; public Tree_[] trees; public Cam_[] cameras; public Sub_[] substeps; public Intr_ intrinsics; public Pal_[] palette; }
+    [Serializable] class Spec_ { public int version; public Terrain_ terrain; public Tree_[] trees; public Cam_[] cameras; public Sub_[] substeps; public Calib_[] calib; public int calib_only; public Intr_ intrinsics; public Pal_[] palette; }
 
     static Vector3 ToUnity(float x, float y, float z) => new Vector3(-y, z, x);
 
@@ -175,6 +177,23 @@ public static class ProxyWorldBuilder
             log.Add($"{{\"name\":\"{name}\",\"unity_pos\":[{pos.x},{pos.y},{pos.z}],\"unity_euler\":[{e.x},{e.y},{e.z}]}}");
         }
 
+        if (s.calib != null)      // 보정 카메라 — 자기 화각으로 찍고 되돌린다
+        {
+            foreach (var c in s.calib)
+            {
+                cam.fieldOfView = c.vfov_deg > 0 ? c.vfov_deg : s.intrinsics.vfov_deg;
+                Shot(c.name, ToUnity(c.x, c.y, c.z), Quaternion.Euler(-c.pitch_deg, -c.yaw_deg, 0));
+            }
+            cam.fieldOfView = s.intrinsics.vfov_deg;
+        }
+        if (s.calib_only != 0)    // 대리세계_보정.py: 웨이포인트·중간·전경은 건너뛴다
+        {
+            File.WriteAllText(Path.Combine(OutDir, "renders.json"),
+                "{\"width\":" + W + ",\"height\":" + H + ",\"vfov_deg\":" + s.intrinsics.vfov_deg +
+                ",\"depth_rows\":\"bottom_to_top\",\"calib_only\":true,\"shots\":[" + string.Join(",", log) + "]}");
+            UnityEngine.Object.DestroyImmediate(camGo);
+            return;
+        }
         foreach (var c in s.cameras)
         {
             var pos = ToUnity(c.x, c.y, c.z);

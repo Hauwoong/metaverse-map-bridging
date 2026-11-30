@@ -1,7 +1,17 @@
 """v3 ① 환경값 측정 — 장면 프레임에서 환경값 벡터 e 를 뽑는다.
 
-    e = (나무, 지면, 하늘 | 지면녹색도, 밝기, 색온도)
-         └ 분할 화소 비율 ┘   └────── 이미지 통계 ──────┘
+    e = (나무, 지면, 하늘, 기타 | 야자비율, 모래비율, 길비율 | 지면녹색도, 밝기, 색온도)
+         └ 분할 화소 비율, 합 = 1 ┘ └ 구성 비율 (조건부) ┘   └──── 이미지 통계 ────┘
+
+🔴 11/30 리뷰 (계획 v3.12) 로 바뀐 것
+   - e 를 닫는다: 지면 = 흙바위 + 모래 + 풀 + 길, '기타' 도 e 에 넣어 나무 + 지면 + 하늘 + 기타 = 1.
+     (전에는 길·기타가 빠져 A 의 포장길, B 의 건물 0.17 이 섞을 때 조용히 사라졌다)
+   - 구성 비율을 따로 둔다 — 야자비율 = 야자/나무, 모래비율 = 모래/지면, 길비율 = 길/지면.
+     환경 필드가 성분마다 다른 구동 변수로 섞을 수 있게 (나무는 고도, 모래·야자는 바다 근접 …).
+   - 밝기·색온도는 **하늘·사람을 뺀 화소**로 잰다. 화면 전체로 재면 하늘 비율과 엉킨다 —
+     B 의 8,300 K 는 해변 색보다 하늘 48 % 의 결과였을 수 있다. 전체 값은 '_전체' 로 비교용으로 남긴다.
+   - 🔴 모래 ↔ 흙 이 마른 풀 ↔ 흙처럼 프레임마다 뒤집히는지 frames.csv 로 반드시 확인할 것.
+     뒤집히면 모래비율 대신 지면 색(밝기·녹색도)으로 대신한다.
 
 🔴 '흙·바위' 와 '풀' 을 e 에서 따로 두지 않는다 (2026-11-29 실측).
    B(마른 평원)의 똑같이 생긴 마른 땅이 프레임에 따라 earth 로 갔다가 grass/field 로
@@ -55,18 +65,21 @@ SCORE_MODEL = "nvidia/segformer-b5-finetuned-ade-640-640"
 # 그룹 → ADE20K 라벨 이름에 들어 있는 단어. 라벨은 "tree", "earth, ground",
 # "rock, stone" 처럼 쉼표로 동의어가 붙어 있으므로 동의어 단위로 정확히 맞춘다.
 GROUPS = {
-    "나무": ["tree", "palm", "palm tree", "plant", "flora", "plant life"],
-    "흙바위": ["earth", "ground", "rock", "stone", "sand", "mountain", "mount",
+    "나무": ["tree", "plant", "flora", "plant life"],
+    "야자": ["palm", "palm tree"],
+    "흙바위": ["earth", "ground", "rock", "stone", "mountain", "mount",
              "hill", "dirt track", "land", "soil"],
+    "모래": ["sand"],
     "풀": ["grass", "field", "flower"],
     "하늘": ["sky"],
     "길": ["road", "route", "sidewalk", "pavement", "path", "stairs", "steps",
           "stairway", "staircase", "step", "stair"],
     "사람": ["person", "individual", "someone", "somebody", "mortal", "soul"],
 }
-E_KEYS = ["나무", "지면", "하늘", "지면녹색도"]   # 환경값 벡터에 들어가는 것 (+ 밝기, 색온도)
+# 환경값 벡터 e. 앞 넷은 화소 비율(합 1), 가운데 셋은 구성 비율, 뒤 셋은 이미지 통계.
+E_KEYS = ["나무", "지면", "하늘", "기타", "야자비율", "모래비율", "길비율", "지면녹색도", "밝기", "색온도"]
 ALL_KEYS = list(GROUPS) + ["기타"]
-COLORS = {"나무": (34, 139, 34), "흙바위": (160, 110, 60), "풀": (150, 220, 80),
+COLORS = {"나무": (34, 139, 34), "야자": (0, 200, 120), "흙바위": (160, 110, 60), "모래": (230, 210, 140), "풀": (150, 220, 80),
           "하늘": (110, 170, 255), "길": (200, 200, 200), "사람": (255, 0, 200),
           "기타": (40, 40, 40)}
 
@@ -89,13 +102,17 @@ def srgb_to_linear(c):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def image_stats(rgb):
-    """밝기(0~1, sRGB 휘도 Y′)와 상관색온도(K, McCamy 근사).
+def image_stats(rgb, mask=None):
+    """밝기(0~1, sRGB 휘도 Y′)와 상관색온도(K, McCamy 근사). mask 가 있으면 그 화소만.
 
-    색온도는 화소 전체의 선형 RGB 평균(회색 세계 가정)을 XYZ → xy 로 바꿔 McCamy
+    색온도는 화소의 선형 RGB 평균(회색 세계 가정)을 XYZ → xy 로 바꿔 McCamy
     공식으로 근사한다. 절대값보다 A·B·생성 프레임 사이의 '상대 비교' 용이다.
     """
     x = rgb.astype(np.float64) / 255.0
+    if mask is not None:
+        if mask.sum() < 100:
+            return float("nan"), float("nan")
+        x = x[mask]
     luma = float((0.2126 * x[..., 0] + 0.7152 * x[..., 1] + 0.0722 * x[..., 2]).mean())
     lin = srgb_to_linear(x).reshape(-1, 3).mean(0)
     M = np.array([[0.4124, 0.3576, 0.1805],
@@ -192,21 +209,31 @@ def main():
         lab = lut[seg(img)]
         frac = np.bincount(lab.ravel(), minlength=len(ALL_KEYS)) / lab.size
         arr = np.asarray(img)
-        luma, cct = image_stats(arr)
+        ix = {k: ALL_KEYS.index(k) for k in ALL_KEYS}
+        not_sky = (lab != ix["하늘"]) & (lab != ix["사람"])
+        luma, cct = image_stats(arr, not_sky)                       # e 에 쓰는 값: 하늘·사람 뺀 화소
+        luma_all, cct_all = image_stats(arr)                        # 비교용: 화면 전체 (11/30 이전 정의)
         row = {"frame": f.name, "t": i / max(len(frames) - 1, 1)}
         row.update({k: float(frac[j]) for j, k in enumerate(ALL_KEYS)})
-        row["지면"] = row["흙바위"] + row["풀"]
-        row["지면녹색도"] = ground_greenness(arr, (lab == ALL_KEYS.index("흙바위")) | (lab == ALL_KEYS.index("풀")))
-        row.update({"밝기": luma, "색온도": cct})
+        # e 를 닫는다: 나무(+야자) + 지면(흙바위+모래+풀+길) + 하늘 + 기타(+사람) = 1
+        row["나무"] = row["나무"] + row["야자"]
+        row["지면"] = row["흙바위"] + row["모래"] + row["풀"] + row["길"]
+        row["기타"] = row["기타"] + row["사람"]
+        row["야자비율"] = row["야자"] / row["나무"] if row["나무"] > 1e-3 else float("nan")
+        row["모래비율"] = row["모래"] / row["지면"] if row["지면"] > 1e-3 else float("nan")
+        row["길비율"] = row["길"] / row["지면"] if row["지면"] > 1e-3 else float("nan")
+        ground = np.isin(lab, [ix["흙바위"], ix["모래"], ix["풀"]])   # 녹색도는 길을 뺀 맨땅만
+        row["지면녹색도"] = ground_greenness(arr, ground)
+        row.update({"밝기": luma, "색온도": cct, "밝기_전체": luma_all, "색온도_전체": cct_all})
         rows.append(row)
         if i in ov_idx:
             pal = np.array([COLORS[k] for k in ALL_KEYS], np.uint8)
             mix = (0.45 * np.asarray(img) + 0.55 * pal[lab]).astype(np.uint8)
             Image.fromarray(np.concatenate([np.asarray(img), mix], 1)).save(out / "overlay" / f"{f.stem}.jpg", quality=85)
         if i % 20 == 0:
-            print(f"[{i + 1}/{len(frames)}] {f.name} " + " ".join(f"{k}={row[k]:.2f}" for k in E_KEYS + ["사람"]))  # noqa
+            print(f"[{i + 1}/{len(frames)}] {f.name} " + " ".join(f"{k}={row[k]:.2f}" for k in E_KEYS[:8] + ["사람"]))  # noqa
 
-    keys = ALL_KEYS + ["지면", "지면녹색도", "밝기", "색온도"]
+    keys = list(dict.fromkeys(ALL_KEYS + E_KEYS + ["밝기_전체", "색온도_전체"]))
     with open(out / "frames.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=["frame", "t"] + keys)
         w.writeheader()
@@ -215,13 +242,15 @@ def main():
     def agg(rs):
         m = {k: float(np.nanmean([r[k] for r in rs])) for k in keys}
         sd = {k: float(np.nanstd([r[k] for r in rs])) for k in keys}
-        return {"n": len(rs), "mean": m, "std": sd, "e": [m[k] for k in E_KEYS] + [m["밝기"], m["색온도"]]}
+        return {"n": len(rs), "mean": m, "std": sd, "e": [m[k] for k in E_KEYS]}
 
     n_edge = max(1, int(round(len(rows) * a.edge)))
     summary = {
         "scene": str(a.scene), "model": a.model, "stride": a.stride,
-        "e_keys": E_KEYS + ["밝기", "색온도"],
-        "note": "흙바위·풀은 분할 모델이 마른 풀에서 뒤집으므로 e 에는 합친 '지면' 과 색 기반 '지면녹색도' 만 쓴다",
+        "e_keys": E_KEYS,
+        "version": 2,
+        "note": "v2 (11/30): 나무+지면+하늘+기타=1 로 닫힘, 구성 비율(야자·모래·길) 분리, 밝기·색온도는 하늘·사람 뺀 화소. "
+                "흙바위·풀은 분할 모델이 마른 풀에서 뒤집으므로 e 에는 합친 '지면' 과 색 기반 '지면녹색도' 만 쓴다",
         "all": agg(rows), "head": agg(rows[:n_edge]), "tail": agg(rows[-n_edge:]),
         "person_frames": [r["frame"] for r in rows if r["사람"] > 0.002],
         "group_labels": {g: v for g, v in used.items() if v},
@@ -232,8 +261,8 @@ def main():
     print("\n== 장면 전체 평균 ==")
     for part in ["all", "head", "tail"]:
         m = summary[part]["mean"]
-        print(f"  {part:4s} e: " + " ".join(f"{k}={m[k]:.3f}" for k in E_KEYS) + f" 밝기={m['밝기']:.3f} 색온도={m['색온도']:.0f}K"
-              + f"  | 길={m['길']:.3f} 기타={m['기타']:.3f} (흙바위={m['흙바위']:.3f} 풀={m['풀']:.3f})")
+        print(f"  {part:4s} e: " + " ".join(f"{k}={m[k]:.3f}" for k in E_KEYS[:8]) + f" 밝기={m['밝기']:.3f} 색온도={m['색온도']:.0f}K"
+              + f"  | (전체 화면: 밝기={m['밝기_전체']:.3f} 색온도={m['색온도_전체']:.0f}K) (흙바위={m['흙바위']:.3f} 모래={m['모래']:.3f} 풀={m['풀']:.3f} 길={m['길']:.3f})")
     print(f"  사람이 보이는 프레임 {len(summary['person_frames'])}/{len(rows)}")
     print(f"→ {out}")
 

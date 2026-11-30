@@ -8,10 +8,15 @@ Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWo
 담는 것
   terrain   높이맵 z(x, y) = h(x) + c(x)·y            c = 가로 경사, A 출구 → B 입구 선형 보간
             (y 는 왼쪽 +, 지면_고도_측정.py 의 가로 경사와 같은 부호)
-  ground    칸마다 지면 종류. w ≥ 0.5 → A 쪽 지면(숲 바닥 = ADE20K earth), 아니면 B 쪽(sand)
+  🔴 11/30 리뷰 (계획 v3.12): 성분마다 자기 가중치를 쓴다 (환경필드.py 의 grid.components).
+     세계 매개변수 θ 는 A·B 끝에서 보정한 값(--calib, 대리세계_보정.py)으로 섞는다 — 화면 비율을
+     섞지 않고 세계를 섞은 뒤 렌더해서 화면 비율 목표를 얻는다 (하늘은 저절로 맞는다).
+  ground    칸마다 지면 종류 (ADE20K 클래스). w_모래 < 0.5 → sand, 아니면 earth.
+            길 띠(|y| < --path-half)는 w_모래 ≥ 0.5 인 동안 path — 길이 모래에 묻혀 사라진다 (e 의 길비율).
             — w 에는 노이즈 η 가 이미 들어 있어 경계가 모자이크다
-  trees     Poisson disk 후보 중 확률 w 로 남긴다 → 개수가 w 에 비례한다.
-            키도 w 로 줄인다 (전이대의 나무는 낮다). 걷는 길(|y| < --path-half) 은 비운다.
+  trees     Poisson disk 후보 중 확률 ρ = w_나무·ρ_A + (1−w_나무)·ρ_B 로 남긴다.
+            키는 w_나무 로 줄인다 (전이대의 나무는 낮다). 걷는 길(|y| < --path-half) 은 비운다.
+            야자수 확률 π = w_야자·π_A + (1−w_야자)·π_B.
             모양 (v3, 11/30 진단): 부품 목록 — 원기둥(cyl)과 타원체(ell)를 위치·축·크기로. 빌더는 놓기만 한다.
               숲 쪽  기울어진 줄기(가늘어지는 3마디) + 위로 뻗는 가지 3~5개 + 가지 끝마다 작은 잎 덩어리 1~3개
                      → 실루엣이 울퉁불퉁하고 덩어리 사이로 하늘이 보인다.
@@ -20,6 +25,9 @@ Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWo
             🔴 v2 의 '굵은 줄기 + 공 2~3개' 는 ControlNet 을 세게 걸면 우산·빗자루 나무를 강제했고(R1),
                약하게 걸면 그림 나무와 대리 나무가 어긋나 연쇄가 그 자리를 보존하지 못했다 (전이 구간 나무 일치 0.05~0.22).
   cameras   웨이포인트마다 길 위 --eye m 높이, 진행 방향(+x)을 본다. field.json 의 웨이포인트 그대로.
+  calib     보정용 카메라 (calA0~2 = A 쪽 끝 안, calB0~2 = B 쪽 끝 안). 화각·고개 각도는 실제 촬영값
+            (ground.json 의 vfov_deg·edges.pitch_deg) — 실측 e 와 같은 조건으로 렌더한다 (v3.12 문제 5).
+            --calib-only 면 빌더가 이것만 렌더한다 (대리세계_보정.py 가 쓴다).
   substeps  웨이포인트 사이 중간 카메라 (--substep m 이하 간격, 이름 wpKK_sJ). 키프레임 연쇄가 8 m 를 한 번에
             건너면 화면 대부분이 새로 보이거나 2 배 넘게 늘어난다 (11/30) — 짧은 걸음으로 나눠 건넌다.
   palette   분할 렌더 색 = ADE20K 색표 (ControlNet union 'segment' 가 이 색표로 학습됐다)
@@ -178,6 +186,13 @@ def main():
     ap.add_argument("--ground-up", type=int, default=4, help="지면 종류 지도 해상도 배수 (경계 계단 줄이기)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--substep", type=float, default=2.0, help="웨이포인트 사이 중간 카메라 최대 간격 (m), 0 이면 없음")
+    ap.add_argument("--calib", default=None, help="보정값 json (대리세계_보정.py 출력): rho_A, rho_B, palm_A, palm_B")
+    ap.add_argument("--rho-a", type=float, default=None, help="A 쪽 나무 남길 확률 (보정값보다 우선)")
+    ap.add_argument("--rho-b", type=float, default=None, help="B 쪽 나무 남길 확률 (보정값보다 우선)")
+    ap.add_argument("--no-path-class", action="store_true", help="길 띠를 path 클래스로 칠하지 않는다 (11/30 이전과 같게)")
+    ap.add_argument("--calib-only", action="store_true", help="빌더가 보정 카메라만 렌더한다")
+    ap.add_argument("--env-a", default="결과/v3/환경값/A/summary.json", help="야자비율 기본값을 읽을 A 환경값")
+    ap.add_argument("--env-b", default="결과/v3/환경값/B/summary.json", help="야자비율 기본값을 읽을 B 환경값")
     a = ap.parse_args()
 
     from scipy.ndimage import zoom
@@ -187,7 +202,12 @@ def main():
     x0f = np.array(F["x_m"])
     h0f = np.array(F["h_m"])
     y = np.array(F["grid"]["y_m"])
-    W0 = np.array(F["grid"]["w"])                                   # (ny, nx) — [0, L] 구간
+    W0 = np.array(F["grid"]["w"])                                   # (ny, nx) — [0, L] 구간, 화풍 가중치
+    comps0 = {k: np.array(v) for k, v in F["grid"].get("components", {}).items()}
+    if not comps0:                                                  # 11/30 이전 field.json: 모든 성분이 w 하나
+        print("⚠️ field.json 에 성분별 가중치가 없다 (11/30 이전 형식) — 모든 성분에 w 를 쓴다")
+    for k in ("나무", "야자", "모래", "녹색"):
+        comps0.setdefault(k, W0)
     dx = float(F["grid"]["step_m"])
     L = float(x0f[-1])
     sA, sB = F["params"]["s_A"], F["params"]["s_B"]
@@ -197,39 +217,81 @@ def main():
     nb, nf = int(round(a.pad_back / dx)), int(round(a.pad_front / dx))
     x = np.concatenate([x0f[0] - dx * np.arange(nb, 0, -1), x0f, x0f[-1] + dx * np.arange(1, nf + 1)])
     h = np.concatenate([h0f[0] + sA * (x[:nb] - x0f[0]), h0f, h0f[-1] + sB * (x[nb + len(x0f):] - x0f[-1])])
-    W = np.concatenate([np.ones((len(y), nb)), W0, np.zeros((len(y), nf))], 1)
+    def pad(G):                                                     # A 뒤 = A 쪽(1), B 너머 = B 쪽(0)
+        return np.concatenate([np.ones((len(y), nb)), G, np.zeros((len(y), nf))], 1)
+    W = pad(W0)                                                     # 화풍
+    C = {k: pad(v) for k, v in comps0.items()}                      # 성분별
     c = cA + (cB - cA) * np.clip(x / L, 0, 1)
     Z = h[None, :] + c[None, :] * y[:, None]                        # (ny, nx)
-    # 지면 종류: w 를 ground-up 배 해상도로 선형 보간한 뒤 0.5 에서 자른다 (0.5 m 칸 계단 줄이기)
-    Wg = np.clip(zoom(W, a.ground_up, order=1), 0, 1)
-    ground = np.where(Wg >= 0.5, 0, 1).astype(np.uint8)             # 0 = A 지면(earth), 1 = B 지면(sand)
+    # 지면 종류: w_모래 를 ground-up 배 해상도로 선형 보간한 뒤 0.5 에서 자른다 (0.5 m 칸 계단 줄이기)
+    GROUND_CLASSES = ["earth", "sand", "path"]
+    Wg = np.clip(zoom(C["모래"], a.ground_up, order=1), 0, 1)
+    ground = np.where(Wg >= 0.5, 0, 1).astype(np.uint8)             # 0 = earth (A 쪽), 1 = sand (B 쪽)
+    if not a.no_path_class:
+        # 길 띠: 모래에 묻히기 전(w_모래 ≥ 0.5)까지 path. e 의 '길비율' 을 대리 세계에 넣는다 (v3.12 문제 4)
+        yg = np.linspace(y[0], y[-1], ground.shape[0])
+        ground[(np.abs(yg)[:, None] < a.path_half) & (Wg >= 0.5)] = 2
 
-    def at(px, py):
+    # 세계 매개변수 θ — 보정값 > 명령행 > 실측 비율로 만든 기본값
+    cal = json.load(open(a.calib, encoding="utf-8")) if a.calib else {}
+
+    def env_get(path, key):
+        try:
+            v = json.load(open(path, encoding="utf-8"))["tail" if path == a.env_a else "head"]["mean"].get(key)
+            return None if v is None or v != v else float(v)
+        except (OSError, KeyError):
+            return None
+    rho_A = a.rho_a if a.rho_a is not None else cal.get("rho_A", 1.0)
+    rho_B = a.rho_b if a.rho_b is not None else cal.get(
+        "rho_B", float(np.clip(F["e_B_head"]["나무"] / max(F["e_A_tail"]["나무"], 1e-6), 0, 1)))
+    palm_A = cal.get("palm_A", env_get(a.env_a, "야자비율"))
+    palm_B = cal.get("palm_B", env_get(a.env_b, "야자비율"))
+    palm_rule = "linear" if palm_A is not None and palm_B is not None else "legacy"   # legacy = (1 − w_야자)²
+    print(f"세계 매개변수: 나무 남길 확률 ρ_A {rho_A:.2f} → ρ_B {rho_B:.2f}, 야자 "
+          + (f"π_A {palm_A:.2f} → π_B {palm_B:.2f}" if palm_rule == "linear" else "(1 − w_야자)² (실측 야자비율 없음)")
+          + (f"  [보정값 {a.calib}]" if a.calib else "  [보정 안 함]"))
+
+    def at(G, px, py):
         ix = int(np.clip(np.round((px - x[0]) / dx), 0, len(x) - 1))
         iy = int(np.clip(np.round((py - y[0]) / dx), 0, len(y) - 1))
-        return float(W[iy, ix]), float(Z[iy, ix])
+        return float(G[iy, ix])
 
-    p_tree_B = float(np.clip(F["e_B_head"]["나무"] / max(F["e_A_tail"]["나무"], 1e-6), 0, 1))
     rng = np.random.default_rng(a.seed)
     cand = poisson_disk(float(x[0]), float(x[-1]), float(y[0]), float(y[-1]), a.tree_r, rng)
     trees = []
     for px, py in cand:
         if abs(py) < a.path_half + 1.0:
             continue
-        w, z = at(px, py)
-        # 남길 확률 = 그 자리 환경값의 나무 비율 / A 의 나무 비율 = w + (1−w)·(e_B 나무 / e_A 나무).
-        # 🔴 확률을 w 로만 두면 B 쪽(w=0)에 나무가 0 이 된다 — 실제 B(해변)에는 야자수·덤불이 있어 나무 0.08.
-        if rng.uniform() >= w + (1 - w) * p_tree_B:
+        wt, wp, z = at(C["나무"], px, py), at(C["야자"], px, py), at(Z, px, py)
+        # 남길 확률 ρ = w_나무·ρ_A + (1−w_나무)·ρ_B (세계 매개변수를 섞는다 — 화면 비율이 아니라).
+        # 🔴 ρ_B 를 0 으로 두면 B 쪽에 나무가 0 이 된다 — 실제 B(해변)에는 야자수·덤불이 있어 나무 0.08.
+        if rng.uniform() >= wt * rho_A + (1 - wt) * rho_B:
             continue
-        scale = a.tree_h_min + (1 - a.tree_h_min) * w
-        if rng.uniform() < (1 - w) ** 2:
+        scale = a.tree_h_min + (1 - a.tree_h_min) * wt
+        p_palm = (1 - wp) ** 2 if palm_rule == "legacy" else wp * palm_A + (1 - wp) * palm_B
+        if rng.uniform() < p_palm:
             parts, H = palm_parts(np.array([px, py, z]), rng)
             kind = "palm"
         else:
             H = a.tree_h * scale * rng.uniform(0.8, 1.2)
             parts = broadleaf_parts(np.array([px, py, z]), H, rng)
             kind = "broadleaf"
-        trees.append({"x": float(px), "y": float(py), "z": z, "w": w, "height": float(H), "kind": kind, "parts": parts})
+        trees.append({"x": float(px), "y": float(py), "z": z, "w": wt, "height": float(H), "kind": kind, "parts": parts})
+
+    # 보정 카메라 — 실측 e 를 잰 경계 구간 안에서, 실제 촬영의 화각·고개 각도로
+    calib = []
+    for side, g, sgn, x_edge in (("A", gA["edges"]["tail"], -1.0, 0.0), ("B", gB["edges"]["head"], 1.0, L)):
+        length = float(g.get("length_m", 10.0))
+        pitch = float(g.get("pitch_deg", 0.0))
+        vfov = float((gA if side == "A" else gB).get("vfov_deg", 50.0))
+        for j, f in enumerate((0.1, 0.5, 0.9)):
+            xc = x_edge + sgn * f * length
+            ix = int(np.clip(np.round((xc - x[0]) / dx), 0, len(x) - 1))
+            calib.append({"name": f"cal{side}{j}", "x": float(xc), "y": 0.0,
+                          "z": float(Z[int(np.argmin(np.abs(y))), ix]) + a.eye,
+                          "yaw_deg": 0.0, "pitch_deg": pitch, "vfov_deg": vfov})
+    if any("pitch_deg" not in g for g in (gA["edges"]["tail"], gB["edges"]["head"])) or "vfov_deg" not in gA:
+        print("⚠️ ground.json 에 pitch_deg·vfov_deg 가 없다 — 지면_고도_측정.py 를 다시 돌리면 채워진다 (지금은 0°·50°)")
 
     cams = []
     iy0 = int(np.argmin(np.abs(y)))
@@ -238,7 +300,7 @@ def main():
         ix = int(np.clip(np.round((xk - x[0]) / dx), 0, len(x) - 1))
         cams.append({"k": wp["k"], "x": xk, "y": 0.0, "z": float(Z[iy0, ix]) + a.eye,
                      "yaw_deg": 0.0, "pitch_deg": 0.0, "w_center": wp["w_center"], "w_mean": wp["w_mean"],
-                     "e": wp["e"]})
+                     "e": wp.get("e_est", wp.get("e")), "w_comp": wp.get("w_comp_mean")})
 
     subs = []
     if a.substep > 0:
@@ -255,7 +317,7 @@ def main():
 
     # Unity 의 JsonUtility 는 2차원 배열·사전을 못 읽는다 → 격자는 이진 파일로, JSON 은 평평한 배열만.
     #   <out>.heights.f32  float32 (ny, nx), 행 = y (왼쪽 +, y0 부터), 열 = x
-    #   <out>.ground.u8    uint8   (ny, nx), 0 = earth(A 쪽), 1 = sand(B 쪽)
+    #   <out>.ground.u8    uint8   (ny, nx), 0 = earth(A 쪽), 1 = sand(B 쪽), 2 = path (길 띠)
     #   <out>_meta.json    사람·파이썬용 (환경값 e, 출처, 설계 변수)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -269,10 +331,12 @@ def main():
                     "path_x0": 0.0, "path_x1": L,
                     "zmin": float(Z.min()), "zmax": float(Z.max()),
                     "heights_file": out.name + ".heights.f32", "ground_file": out.name + ".ground.u8",
-                    "ground_classes": ["earth", "sand"]},
+                    "ground_classes": GROUND_CLASSES},
         "trees": trees,
-        "cameras": [{k: v for k, v in c.items() if k != "e"} for c in cams],
+        "cameras": [{k: v for k, v in c.items() if k not in ("e", "w_comp")} for c in cams],
         "substeps": subs,
+        "calib": calib,
+        "calib_only": 1 if a.calib_only else 0,
         "intrinsics": {"width": 1024, "height": 576, "vfov_deg": 50.0},
         "palette": [{"name": n, "r": c[0], "g": c[1], "b": c[2]} for n, c in ADE.items()],
     }
@@ -280,12 +344,15 @@ def main():
     json.dump({"source": {"field": str(a.field), "ground_a": str(a.ground_a), "ground_b": str(a.ground_b),
                           "field_params": F["params"]},
                "cross_slope_A": cA, "cross_slope_B": cB,
+               "world_params": {"rho_A": rho_A, "rho_B": rho_B, "palm_A": palm_A, "palm_B": palm_B, "palm_rule": palm_rule,
+                                "calib": a.calib},
                "cameras": cams}, open(str(out).replace(".json", "_meta.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
     nA = sum(t["w"] > 0.5 for t in trees)
     print(f"지형 {len(x)}×{len(y)} 칸 ({x[-1] - x[0]:.0f} m × {y[-1] - y[0]:.0f} m, 지면 지도 {ground.shape[1]}×{ground.shape[0]}), 높이 {Z.min():.1f}~{Z.max():.1f} m, "
           f"가로 경사 {np.degrees(np.arctan(cA)):+.1f}° → {np.degrees(np.arctan(cB)):+.1f}°")
-    print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}, B 쪽 남길 확률 {p_tree_B:.2f}), 카메라 {len(cams)}대 + 중간 {len(subs)}대")
+    print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}), "
+          f"카메라 {len(cams)}대 + 중간 {len(subs)}대 + 보정 {len(calib)}대" + (" — 보정 카메라만 렌더" if a.calib_only else ""))
     for x0_, x1_ in [(-a.pad_back, 0), (0, 15), (15, 30), (30, 45), (45, L), (L, L + a.pad_front)]:
         n = sum(x0_ <= t["x"] < x1_ for t in trees)
         print(f"  x {x0_:5.0f}~{x1_:4.0f} m: 나무 {n:4d}")
