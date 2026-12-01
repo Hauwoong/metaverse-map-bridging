@@ -213,6 +213,9 @@ def main():
     ap.add_argument("--side-seam-px", type=int, default=12, help="출처 경계 띠 반폭 (px)")
     ap.add_argument("--side-range", type=int, nargs=2, default=None, metavar=("K0", "K1"),
                     help="좌·우 뷰를 웨이포인트 K0~K1 자리만 (시험용, 예: 4 6). 범위 첫 자리는 정면에서만 옮긴다")
+    ap.add_argument("--side-list", default=None,
+                    help="좌·우 뷰를 이 목록만 — 좌우뷰_선택.py 의 selection.json ('chosen') 또는 쉼표로 쓴 이름. "
+                         "빠진 자리의 '직전 옆 뷰' 는 같은 쪽에서 마지막으로 그린 옆 뷰가 된다")
     ap.add_argument("--kind-text", action="store_true",
                     help="T3: 종 분할(_kind.png)의 클래스마다 개체 문장을 그 영역에만 건다 (키프레임_생성.KIND_TEXT)")
     ap.add_argument("--kind-text-strength", type=float, default=1.0)
@@ -222,7 +225,7 @@ def main():
     a = ap.parse_args()
     if a.args_from:
         saved = json.load(open(Path(a.renders) / "kf" / a.args_from / "params.json"))["args"]
-        skip = {"tag", "sides", "sides_only", "side_range", "kind_text", "kind_text_strength", "args_from", "renders", "spec"}
+        skip = {"tag", "sides", "sides_only", "side_range", "side_list", "kind_text", "kind_text_strength", "args_from", "renders", "spec"}
         known = {act.dest for act in ap._actions}
         ap.set_defaults(**{k: v for k, v in saved.items() if k in known and k not in skip})
         a = ap.parse_args()
@@ -374,6 +377,14 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
     order = {s_["name"]: j for j, s_ in enumerate(sides)}   # 시드 순번 — 범위를 잘라도 전체 실행과 같은 시드
     if a.side_range:                                 # 시험용: 이 웨이포인트 자리만
         sides = [s_ for s_ in sides if a.side_range[0] <= s_["k0"] <= a.side_range[1]]
+    if a.side_list:                                  # ④″ 방법 2: 대리 세계 가시성으로 고른 옆 뷰만
+        keep = (set(json.load(open(a.side_list, encoding="utf-8"))["chosen"]) if a.side_list.endswith(".json")
+                else {n.strip() for n in a.side_list.split(",") if n.strip()})
+        miss = keep - {s_["name"] for s_ in sides}
+        if miss:
+            raise SystemExit(f"--side-list 에 사양에 없는 옆 뷰: {sorted(miss)}")
+        sides = [s_ for s_ in sides if s_["name"] in keep]
+        print(f"옆 뷰 {len(sides)} 장만 (--side-list {a.side_list})")
     dep = {}
 
     def depth(n):
@@ -483,10 +494,13 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
     rows = []                                           # 확인용: 웨이포인트마다 좌 | 정면 | 우
     for c in spec["cameras"]:
         fn_ = f"wp{c['k']:02d}"
-        if not (out / f"{fn_}_L.png").exists():         # --side-range 밖은 옆 뷰가 없다
+        have = [(out / f"{fn_}_{sd}.png").exists() for sd in "LR"]
+        if not any(have):                               # --side-range·--side-list 밖은 옆 뷰가 없다
             continue
-        rows +=[(f"{fn_}_L", Image.open(out / f"{fn_}_L.png")), (f"{fn_} w={c['w_mean']:.2f}", Image.open(out / f"{fn_}.png")),
-                 (f"{fn_}_R", Image.open(out / f"{fn_}_R.png"))]
+        blank = Image.new("RGB", (64, 36), "gray")
+        rows += [(f"{fn_}_L" if have[0] else f"{fn_}_L (없음)", Image.open(out / f"{fn_}_L.png") if have[0] else blank),
+                 (f"{fn_} w={c['w_mean']:.2f}", Image.open(out / f"{fn_}.png")),
+                 (f"{fn_}_R" if have[1] else f"{fn_}_R (없음)", Image.open(out / f"{fn_}_R.png") if have[1] else blank)]
     kfgen_tiles_sheet(rows, out / "sides_strip.jpg", cols=3)
     json.dump({"args": vars(a), "steps": stats}, open(out / "sides_params.json", "w"), indent=1, default=str)
     print("→", out / "sides_strip.jpg", f"총 {time.time() - t0:.0f}s")
