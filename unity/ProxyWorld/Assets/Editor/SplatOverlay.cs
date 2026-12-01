@@ -26,7 +26,8 @@ public static class SplatOverlay
 {
     [Serializable] class Splat_ { public string name, path; public float[] m; }
     [Serializable] class Shot_ { public string name; public float[] pos, fwd, up; public float vfov; }
-    [Serializable] class Cfg_ { public string out_dir; public int width, height; public float[] sky; public Splat_[] splats; public Shot_[] shots; }
+    // modes: 찍을 것 (splat / both / proxy). 비어 있으면 셋 다. 워크스루는 splat 만.
+    [Serializable] class Cfg_ { public string out_dir; public int width, height; public float[] sky; public Splat_[] splats; public Shot_[] shots; public string[] modes; }
 
     static string Arg(string key)
     {
@@ -117,20 +118,22 @@ public static class SplatOverlay
             cam.aspect = (float)W / H;
             cam.transform.SetPositionAndRotation(V(s.pos), Quaternion.LookRotation(V(s.fwd), V(s.up)));
         }
+        bool Want(string m) => cfg.modes == null || cfg.modes.Length == 0 || Array.IndexOf(cfg.modes, m) >= 0;
         // 스플랫을 껐다 켜면 OnEnable → Reload 로 PLY 를 다시 읽는다 — 스플랫 샷을 먼저 다 찍고 한 번만 끈다
         foreach (var s in cfg.shots)
         {
             Place(s);
-            Shot(s.name + "_splat.png", false, Color.black);
-            Shot(s.name + "_both.png", true, sky);
+            if (Want("splat")) Shot(s.name + "_splat.png", false, Color.black);
+            if (Want("both")) Shot(s.name + "_both.png", true, sky);
         }
         foreach (var r in rs) r.gameObject.SetActive(false);
-        foreach (var s in cfg.shots)
-        {
-            Place(s);
-            Shot(s.name + "_proxy.png", true, sky);
-        }
+        if (Want("proxy"))
+            foreach (var s in cfg.shots)
+            {
+                Place(s);
+                Shot(s.name + "_proxy.png", true, sky);
+            }
         proxy.SetActive(true);
-        Debug.Log($"[SplatOverlay] 완료: 샷 {cfg.shots.Length} × 3 → {cfg.out_dir}");
+        Debug.Log($"[SplatOverlay] 완료: 샷 {cfg.shots.Length} → {cfg.out_dir}");
     }
 }
