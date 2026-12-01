@@ -54,6 +54,7 @@ id2label 순서가 같다는 보장이 없다). 묶이지 않은 클래스는 '�
 """
 import argparse
 import csv
+import importlib.util
 import json
 import os
 import re
@@ -70,10 +71,15 @@ SCORE_MODEL = "nvidia/segformer-b5-finetuned-ade-640-640"
 
 # 그룹 → ADE20K 라벨 이름에 들어 있는 단어. 라벨은 "tree", "earth, ground",
 # "rock, stone" 처럼 쉼표로 동의어가 붙어 있으므로 동의어 단위로 정확히 맞춘다.
+# 12/02: 식생 그룹(나무·야자·덤불 …)은 식생_클래스.json 에서 — 대리 세계·생성 조건·채점과 같은 라벨 공간.
+#   식생 그룹의 합이 e 의 '나무', base 가 아닌 그룹마다 구성 비율 (ratio = 그룹/나무). 12/01 T1 에서 plant 를 '덤불' 로 뗐다.
+_v = importlib.util.spec_from_file_location("veg", Path(__file__).resolve().parent / "식생_클래스.py")
+veg = importlib.util.module_from_spec(_v)
+_v.loader.exec_module(veg)
+VEG = [c["group"] for c in veg.CLASSES]
+VEG_RATIOS = [(c["group"], c["ratio"]) for c in veg.subs(set(veg.KIND_TO_ADE))]
 GROUPS = {
-    "나무": ["tree"],
-    "덤불": ["plant", "flora", "plant life"],                      # 12/01 T1: 나무에서 떼어 낸다 (합은 같다)
-    "야자": ["palm", "palm tree"],
+    **veg.GROUP_WORDS,
     "흙바위": ["earth", "ground", "rock", "stone", "mountain", "mount",
              "hill", "dirt track", "land", "soil"],
     "모래": ["sand"],
@@ -86,7 +92,7 @@ GROUPS = {
 # 환경값 벡터 e. 앞 넷은 화소 비율(합 1), 가운데 셋은 구성 비율, 뒤 셋은 이미지 통계.
 E_KEYS = ["나무", "지면", "하늘", "기타", "야자비율", "모래비율", "길비율", "지면녹색도", "밝기", "색온도"]
 ALL_KEYS = list(GROUPS) + ["기타"]
-COLORS = {"나무": (34, 139, 34), "덤불": (180, 230, 40), "야자": (0, 200, 120), "흙바위": (160, 110, 60), "모래": (230, 210, 140), "풀": (150, 220, 80),
+COLORS = {**veg.GROUP_OVERLAY, "흙바위": (160, 110, 60), "모래": (230, 210, 140), "풀": (150, 220, 80),
           "하늘": (110, 170, 255), "길": (200, 200, 200), "사람": (255, 0, 200),
           "기타": (40, 40, 40)}
 
@@ -222,13 +228,14 @@ def main():
         luma_all, cct_all = image_stats(arr)                        # 비교용: 화면 전체 (11/30 이전 정의)
         row = {"frame": f.name, "t": i / max(len(frames) - 1, 1)}
         row.update({k: float(frac[j]) for j, k in enumerate(ALL_KEYS)})
-        # e 를 닫는다: 나무(+야자+덤불) + 지면(흙바위+모래+풀+길) + 하늘 + 기타(+사람) = 1
-        row["나무만"] = row["나무"]
-        row["나무"] = row["나무"] + row["야자"] + row["덤불"]
-        row["덤불비율"] = row["덤불"] / row["나무"] if row["나무"] > 1e-3 else float("nan")
+        # e 를 닫는다: 나무(식생 그룹 합) + 지면(흙바위+모래+풀+길) + 하늘 + 기타(+사람) = 1
+        row["나무만"] = row[veg.BASE["group"]]
+        tot = sum(row[g] for g in VEG)
+        row["나무"] = tot
+        for g, rk in VEG_RATIOS:                                    # 야자비율·덤불비율 … = 그룹 / 나무
+            row[rk] = row[g] / tot if tot > 1e-3 else float("nan")
         row["지면"] = row["흙바위"] + row["모래"] + row["풀"] + row["길"]
         row["기타"] = row["기타"] + row["사람"]
-        row["야자비율"] = row["야자"] / row["나무"] if row["나무"] > 1e-3 else float("nan")
         row["모래비율"] = row["모래"] / row["지면"] if row["지면"] > 1e-3 else float("nan")
         row["길비율"] = row["길"] / row["지면"] if row["지면"] > 1e-3 else float("nan")
         ground = np.isin(lab, [ix["흙바위"], ix["모래"], ix["풀"]])   # 녹색도는 길을 뺀 맨땅만
@@ -242,7 +249,7 @@ def main():
         if i % 20 == 0:
             print(f"[{i + 1}/{len(frames)}] {f.name} " + " ".join(f"{k}={row[k]:.2f}" for k in E_KEYS[:8] + ["사람"]))  # noqa
 
-    keys = list(dict.fromkeys(ALL_KEYS + E_KEYS + ["덤불비율", "나무만", "밝기_전체", "색온도_전체"]))
+    keys = list(dict.fromkeys(ALL_KEYS + E_KEYS + [rk for _, rk in VEG_RATIOS] + ["나무만", "밝기_전체", "색온도_전체"]))
     with open(out / "frames.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=["frame", "t"] + keys)
         w.writeheader()
@@ -273,12 +280,14 @@ def main():
         print(f"  {part:4s} e: " + " ".join(f"{k}={m[k]:.3f}" for k in E_KEYS[:8]) + f" 밝기={m['밝기']:.3f} 색온도={m['색온도']:.0f}K"
               + f"  | (전체 화면: 밝기={m['밝기_전체']:.3f} 색온도={m['색온도_전체']:.0f}K) (흙바위={m['흙바위']:.3f} 모래={m['모래']:.3f} 풀={m['풀']:.3f} 길={m['길']:.3f})")
     print(f"  사람이 보이는 프레임 {len(summary['person_frames'])}/{len(rows)}")
-    # T1 덤불 안정성: 이웃 측정 프레임 사이 덤불비율이 크게 뛰면(풀↔흙 11/29: 0.00 → 0.45 → 0.81 → 0.00) 라벨을 못 믿는다
-    sh = np.array([r["덤불비율"] for r in rows], float)
-    ok = ~np.isnan(sh)
-    if ok.sum() >= 3:
+    # T1 구성 비율 안정성: 이웃 측정 프레임 사이 비율이 크게 뛰면(풀↔흙 11/29: 0.00 → 0.45 → 0.81 → 0.00) 라벨을 못 믿는다
+    for g, rk in VEG_RATIOS:
+        sh = np.array([r[rk] for r in rows], float)
+        ok = ~np.isnan(sh)
+        if ok.sum() < 3:
+            continue
         d = np.abs(np.diff(sh[ok]))
-        print(f"  덤불 안정성: 덤불비율 평균 {np.nanmean(sh):.3f} ± {np.nanstd(sh):.3f}, 이웃 프레임 |Δ| 중앙 {np.median(d):.3f} "
+        print(f"  {g} 안정성: {rk} 평균 {np.nanmean(sh):.3f} ± {np.nanstd(sh):.3f}, 이웃 프레임 |Δ| 중앙 {np.median(d):.3f} "
               f"/ 90% {np.percentile(d, 90):.3f}, |Δ| > 0.3 인 곳 {int((d > 0.3).sum())}/{len(d)}  (나무 있는 프레임 {ok.sum()})")
     print(f"→ {out}")
 

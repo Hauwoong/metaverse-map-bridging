@@ -28,6 +28,7 @@
   ⚠️ 이 스크립트는 StreamingAssets/proxy_world.json 과 unity/out/ 을 덮어쓴다 — 끝나면 반드시 다시 짓는다.
 """
 import argparse
+import importlib.util
 import json
 import subprocess
 import sys
@@ -38,6 +39,9 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 GROUND = ("earth", "sand", "path")
+_v = importlib.util.spec_from_file_location("veg", Path(__file__).resolve().parent / "식생_클래스.py")
+veg = importlib.util.module_from_spec(_v)
+_v.loader.exec_module(veg)
 
 
 def measured(summary_path, part):
@@ -53,8 +57,8 @@ def fractions(seg_png, pal_names, pal_arr):
     seg = np.asarray(Image.open(seg_png).convert("RGB")).astype(np.int16)
     lab = np.abs(seg[:, :, None, :] - pal_arr[None, None]).sum(-1).argmin(-1)
     f = {n: float((lab == i).mean()) for i, n in enumerate(pal_names)}
-    # 12/01: --kind-seg 면 나무가 tree/palm/plant 로 갈린다 — 실측 '나무' 그룹(tree+plant+palm)과 같게 합친다
-    return {"나무": sum(f.get(t, 0.0) for t in ("tree", "palm", "plant")), "지면": sum(f.get(g, 0.0) for g in GROUND), "하늘": f.get("sky", 0.0)}
+    # 12/01: --kind-seg 면 나무가 종별 ADE 색으로 갈린다 — 실측 '나무'(식생 그룹 합, 식생_클래스.json)와 같게 합친다
+    return {"나무": sum(f.get(t, 0.0) for t in veg.ADE_NAMES), "지면": sum(f.get(g, 0.0) for g in GROUND), "하늘": f.get("sky", 0.0)}
 
 
 def main():

@@ -1,0 +1,78 @@
+{
+ "args": {
+  "tag": [
+   "T0=drv_sub_cn08_k01_cum15:unity/out/T0_kind",
+   "T3b_full=t3b_full:unity/out/T3b_full_kind"
+  ],
+  "renders": "unity/out",
+  "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+  "views": "sides",
+  "range": null,
+  "model": "nvidia/segformer-b5-finetuned-ade-640-640",
+  "erode": 2,
+  "min_area": 400,
+  "purity": 0.7,
+  "out": "결과/v3/종_일치율_전체",
+  "device": null
+ },
+ "summary": {
+  "T0": {
+   "views": 68,
+   "by_kind": {
+    "tree": {
+     "px": 13385442,
+     "veg": 12096943,
+     "hit": 11572898,
+     "comps": 343,
+     "hybrid": 14,
+     "wrong": 99
+    },
+    "palm": {
+     "px": 180582,
+     "veg": 69685,
+     "hit": 63205,
+     "comps": 54,
+     "hybrid": 0,
+     "wrong": 3
+    },
+    "plant": {
+     "px": 0,
+     "veg": 0,
+     "hit": 0,
+     "comps": 0,
+     "hybrid": 0,
+     "wrong": 0
+    }
+   }
+  },
+  "T3b_full": {
+   "views": 68,
+   "by_kind": {
+    "tree": {
+     "px": 11744099,
+     "veg": 10620394,
+     "hit": 10282350,
+     "comps": 199,
+     "hybrid": 3,
+     "wrong": 42
+    },
+    "palm": {
+     "px": 560653,
+     "veg": 263737,
+     "hit": 241530,
+     "comps": 152,
+     "hybrid": 0,
+     "wrong": 5
+    },
+    "plant": {
+     "px": 923366,
+     "veg": 454342,
+     "hit": 285109,
+     "comps": 260,
+     "hybrid": 4,
+     "wrong": 58
+    }
+   }
+  }
+ }
+}

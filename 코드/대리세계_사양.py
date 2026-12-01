@@ -24,6 +24,10 @@ Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWo
                배치·키·활엽수 모양은 --shrub 없이 지은 세계와 같고 종만 바뀐다 (T0 ↔ T2 통제 비교).
             나무마다 seg (생성 조건 분할 색) 와 kind_seg (채점용 종 분할 색) 를 적는다. --kind-seg 면 seg = kind_seg
             (broadleaf → tree, palm → palm, shrub → plant), 아니면 seg = tree (11/30 까지와 같다).
+            🔴 12/02 일반 구조: 종 목록은 코드에 박지 않고 식생_클래스.json (규칙은 식생_클래스.py 머리말) —
+               클래스마다 ADE 이름·색, 모양, 몫 s 의 실측 키(ratio)·구동 성분(driver)·난수열(stream). 위 π·σ 는
+               그 표의 야자·덤불 행이다. --shrub = --kinds shrub, --shrub-a/-b = --share shrub=A,B.
+               옛 코드와 같은 세계가 나오는 것을 6 구성(플래그 없음 · T2 · 덤불 보정 · 보정 전용 · 명령행 몫 · 실측 없음)에서 확인.
             빌더는 두 장을 렌더한다: <이름>_seg.png (생성 조건), <이름>_kind.png (채점 — 종_일치율.py).
             모양 (v3, 11/30 진단): 부품 목록 — 원기둥(cyl)과 타원체(ell)를 위치·축·크기로. 빌더는 놓기만 한다.
               숲 쪽  기울어진 줄기(가늘어지는 3마디) + 위로 뻗는 가지 3~5개 + 가지 끝마다 작은 잎 덩어리 1~3개
@@ -53,16 +57,21 @@ Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWo
       --out unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json
 """
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 
 import numpy as np
 
-# ADE20K (mmsegmentation ade.py) 색표 중 쓰는 것
-ADE = {"sky": [6, 230, 230], "tree": [4, 200, 3], "earth": [120, 120, 70], "sand": [160, 150, 20],
-       "grass": [4, 250, 7], "path": [255, 31, 0], "rock": [255, 41, 10], "plant": [204, 255, 4],
-       "palm": [0, 82, 255]}                  # palm = ADE 72 (mmseg ade.py 에서 확인, 12/01)
-KIND_SEG = {"broadleaf": "tree", "palm": "palm", "shrub": "plant"}   # 종 → ADE 클래스
+# 12/02: 식생 종(활엽수·야자·덤불 …)은 코드에 박지 않고 식생_클래스.json 에서 (계획 '12/01 리뷰' 일반 구조)
+_v = importlib.util.spec_from_file_location("veg", Path(__file__).resolve().parent / "식생_클래스.py")
+veg = importlib.util.module_from_spec(_v)
+_v.loader.exec_module(veg)
+
+# ADE20K (mmsegmentation ade.py) 색표 중 쓰는 것 — 하늘·지면 + 식생 클래스 표의 색
+ADE = {"sky": [6, 230, 230], veg.BASE["ade"]: veg.ADE_RGB[veg.BASE["ade"]],
+       "earth": [120, 120, 70], "sand": [160, 150, 20], "grass": [4, 250, 7], "path": [255, 31, 0], "rock": [255, 41, 10]}
+ADE.update({k: v for k, v in veg.ADE_RGB.items() if k not in ADE})
 
 
 def poisson_disk(x0, x1, y0, y1, r, rng, k=30):
@@ -221,10 +230,13 @@ def main():
     ap.add_argument("--calib-only", action="store_true", help="빌더가 보정 카메라만 렌더한다")
     ap.add_argument("--env-a", default="결과/v3/환경값/A/summary.json", help="야자비율 기본값을 읽을 A 환경값")
     ap.add_argument("--env-b", default="결과/v3/환경값/B/summary.json", help="야자비율 기본값을 읽을 B 환경값")
-    ap.add_argument("--shrub", action="store_true", help="비야자 나무 일부를 덤불로 (T2). 없으면 11/30 세계와 같다")
-    ap.add_argument("--shrub-a", type=float, default=None, help="A 쪽 σ = 덤불/(나무−야자) (실측보다 우선)")
-    ap.add_argument("--shrub-b", type=float, default=None, help="B 쪽 σ (실측보다 우선). 실측도 없으면 A 0, B 1")
-    ap.add_argument("--kind-seg", action="store_true", help="생성 조건 분할을 종별 ADE 색으로 (tree/palm/plant, T2)")
+    ap.add_argument("--kinds", default="", help="켤 optional 식생 클래스 (쉼표, 식생_클래스.json 의 kind). 예: shrub")
+    ap.add_argument("--share", action="append", default=[], metavar="KIND=A,B",
+                    help="클래스 몫 s 를 끝마다 고정 (실측·보정보다 우선, '-' 는 그 끝 그대로). 여러 번 줄 수 있다")
+    ap.add_argument("--shrub", action="store_true", help="= --kinds shrub (T2). 없으면 11/30 세계와 같다")
+    ap.add_argument("--shrub-a", type=float, default=None, help="= --share shrub=A,- : σ = 덤불/(나무−야자)")
+    ap.add_argument("--shrub-b", type=float, default=None, help="= --share shrub=-,B. 실측도 없으면 A 0, B 1")
+    ap.add_argument("--kind-seg", action="store_true", help="생성 조건 분할을 종별 ADE 색으로 (식생_클래스.json 의 ade, T2)")
     a = ap.parse_args()
 
     from scipy.ndimage import zoom
@@ -276,31 +288,68 @@ def main():
     rho_A = a.rho_a if a.rho_a is not None else cal.get("rho_A", 1.0)
     rho_B = a.rho_b if a.rho_b is not None else cal.get(
         "rho_B", float(np.clip(F["e_B_head"]["나무"] / max(F["e_A_tail"]["나무"], 1e-6), 0, 1)))
-    palm_A = cal.get("palm_A", env_get(a.env_a, "야자비율"))
-    palm_B = cal.get("palm_B", env_get(a.env_b, "야자비율"))
-    palm_rule = "linear" if palm_A is not None and palm_B is not None else "legacy"   # legacy = (1 − w_야자)²
-    print(f"세계 매개변수: 나무 남길 확률 ρ_A {rho_A:.2f} → ρ_B {rho_B:.2f}, 야자 "
-          + (f"π_A {palm_A:.2f} → π_B {palm_B:.2f}" if palm_rule == "linear" else "(1 − w_야자)² (실측 야자비율 없음)")
+    print(f"세계 매개변수: 나무 남길 확률 ρ_A {rho_A:.2f} → ρ_B {rho_B:.2f}"
           + (f"  [보정값 {a.calib}]" if a.calib else "  [보정 안 함]"))
+
+    # 식생 클래스 (식생_클래스.json) — 켠 것과 끝마다 몫 s
+    enabled = {k for k in a.kinds.split(",") if k} | ({"shrub"} if a.shrub else set())
+    if enabled - set(veg.KIND_TO_ADE):
+        raise SystemExit(f"식생_클래스.json 에 없는 종: {sorted(enabled - set(veg.KIND_TO_ADE))}")
+    over = {}
+    for s in a.share:
+        k, v = s.split("=")
+        over[k] = [None if t.strip() in ("", "-") else float(t) for t in v.split(",")]
+    if a.shrub_a is not None or a.shrub_b is not None:
+        o = over.setdefault("shrub", [None, None])
+        o[0] = a.shrub_a if a.shrub_a is not None else o[0]
+        o[1] = a.shrub_b if a.shrub_b is not None else o[1]
+    env_path = {"A": a.env_a, "B": a.env_b}
+    share, taken = {}, {"A": 0.0, "B": 0.0}                         # taken = 앞 (켠) 클래스가 가져간 몫
+    for c in veg.subs(set(veg.KIND_TO_ADE)):                        # 꺼진 것도 meta 에 적으려고 다 계산한다
+        r = {}
+        for i, side in enumerate("AB"):
+            if over.get(c["kind"], [None, None])[i] is not None:
+                v, src = over[c["kind"]][i], "명령행"
+            elif cal.get(f"{c['kind']}_{side}") is not None:
+                v, src = float(cal[f"{c['kind']}_{side}"]), "보정값"
+            elif env_get(env_path[side], c["ratio"]) is not None:
+                v, src = float(np.clip(env_get(env_path[side], c["ratio"]) / max(1 - taken[side], 1e-6), 0, 1)), "실측"
+            else:
+                fb = c["fallback"]
+                v, src = (None, "없음") if fb == "quadratic" else (float(fb[i]), "기본값")
+            r[side], r[f"src_{side}"] = v, src
+        r["rule"] = "linear" if r["A"] is not None and r["B"] is not None else "quadratic"   # quadratic = (1 − w)²
+        r["on"] = c in veg.subs(enabled)
+        share[c["kind"]] = r
+        if r["on"]:
+            for side in "AB":
+                taken[side] += r[side] or 0.0
+        print(f"  {c['group']}({c['kind']} → {c['ade']}, {c['stream']}): "
+              + (f"s_A {r['A']:.2f} [{r['src_A']}] → s_B {r['B']:.2f} [{r['src_B']}]" if r["rule"] == "linear"
+                 else f"(1 − w_{c['driver']})² (실측 {c['ratio']} 없음)")
+              + f", 구동 = w_{c['driver']}" + ("" if r["on"] else "  — 꺼짐"))
+
+    def shape(name, p, r, scale):
+        if name == "broadleaf":
+            H = a.tree_h * scale * r.uniform(0.8, 1.2)
+            return broadleaf_parts(p, H, r), H
+        return {"palm": palm_parts, "shrub": shrub_parts}[name](p, r)
+    for c in veg.CLASSES:
+        if c["shape"] not in ("broadleaf", "palm", "shrub"):
+            raise SystemExit(f"모양 생성기 '{c['shape']}' 가 없다 ({c['kind']}) — 대리세계_사양.py 에 *_parts 를 더할 것")
+    MAIN = [c for c in veg.subs(enabled) if c["stream"] == "main"]
+    SEP = [c for c in veg.subs(enabled) if c["stream"] == "kind"]
+
+    def prob(c, px, py):
+        w, r = at(C[c["driver"]], px, py), share[c["kind"]]
+        return (1 - w) ** 2 if r["rule"] == "quadratic" else w * r["A"] + (1 - w) * r["B"]
 
     def at(G, px, py):
         ix = int(np.clip(np.round((px - x[0]) / dx), 0, len(x) - 1))
         iy = int(np.clip(np.round((py - y[0]) / dx), 0, len(y) - 1))
         return float(G[iy, ix])
 
-    def sigma(env_path, palm, override, fallback):
-        """σ = 덤불/(나무−야자). 실측 덤불비율은 덤불/나무 (야자 포함) 라서 비야자 안의 몫으로 바꾼다."""
-        if override is not None:
-            return float(override), "명령행"
-        sh = env_get(env_path, "덤불비율")
-        if sh is not None:
-            return float(np.clip(sh / max(1 - (palm or 0.0), 1e-6), 0, 1)), "실측"
-        return fallback, "기본값 (실측 덤불비율 없음 — T1 뒤에 다시)"
-    shrub_A, srcA = sigma(a.env_a, palm_A, a.shrub_a, 0.0)
-    shrub_B, srcB = sigma(a.env_b, palm_B, a.shrub_b, 1.0)
-    if a.shrub:
-        print(f"덤불: σ_A {shrub_A:.2f} [{srcA}] → σ_B {shrub_B:.2f} [{srcB}], 구동 = w_야자 (바다 쪽 구성)")
-    rng_kind = np.random.default_rng([a.seed, 1])                   # 덤불 결정·모양 — 주 난수열을 건드리지 않는다
+    rng_kind = np.random.default_rng([a.seed, 1])                   # stream "kind" 결정·모양 — 주 난수열을 건드리지 않는다
 
     rng = np.random.default_rng(a.seed)
     cand = poisson_disk(float(x[0]), float(x[-1]), float(y[0]), float(y[-1]), a.tree_r, rng)
@@ -308,26 +357,25 @@ def main():
     for px, py in cand:
         if abs(py) < a.path_half + 1.0:
             continue
-        wt, wp, z = at(C["나무"], px, py), at(C["야자"], px, py), at(Z, px, py)
+        wt, z = at(C["나무"], px, py), at(Z, px, py)
         # 남길 확률 ρ = w_나무·ρ_A + (1−w_나무)·ρ_B (세계 매개변수를 섞는다 — 화면 비율이 아니라).
         # 🔴 ρ_B 를 0 으로 두면 B 쪽에 나무가 0 이 된다 — 실제 B(해변)에는 야자수·덤불이 있어 나무 0.08.
         if rng.uniform() >= wt * rho_A + (1 - wt) * rho_B:
             continue
         scale = a.tree_h_min + (1 - a.tree_h_min) * wt
-        p_palm = (1 - wp) ** 2 if palm_rule == "legacy" else wp * palm_A + (1 - wp) * palm_B
-        if rng.uniform() < p_palm:
-            parts, H = palm_parts(np.array([px, py, z]), rng)
-            kind = "palm"
+        p3 = np.array([px, py, z])
+        pick = next((c for c in MAIN if rng.uniform() < prob(c, px, py)), None)   # stream main: 주 난수열, base 모양 전에
+        if pick is not None:
+            parts, H = shape(pick["shape"], p3, rng, scale)
         else:
-            H = a.tree_h * scale * rng.uniform(0.8, 1.2)
-            parts = broadleaf_parts(np.array([px, py, z]), H, rng)   # 덤불이 돼도 주 난수열은 똑같이 쓴다
-            kind = "broadleaf"
-            if a.shrub and rng_kind.uniform() < wp * shrub_A + (1 - wp) * shrub_B:
-                parts, H = shrub_parts(np.array([px, py, z]), rng_kind)
-                kind = "shrub"
-        ks = KIND_SEG[kind]
+            parts, H = shape(veg.BASE["shape"], p3, rng, scale)    # stream kind 로 바뀌어도 주 난수열은 똑같이 쓴다
+            pick = next((c for c in SEP if rng_kind.uniform() < prob(c, px, py)), None)
+            if pick is not None:
+                parts, H = shape(pick["shape"], p3, rng_kind, scale)
+        kind = (pick or veg.BASE)["kind"]
+        ks = veg.KIND_TO_ADE[kind]
         trees.append({"x": float(px), "y": float(py), "z": z, "w": wt, "height": float(H), "kind": kind,
-                      "seg": ks if a.kind_seg else "tree", "kind_seg": ks, "parts": parts})
+                      "seg": ks if a.kind_seg else veg.BASE["ade"], "kind_seg": ks, "parts": parts})
 
     # 보정 카메라 — 실측 e 를 잰 경계 구간 안에서, 실제 촬영의 화각·고개 각도로
     calib = []
@@ -405,15 +453,16 @@ def main():
     json.dump({"source": {"field": str(a.field), "ground_a": str(a.ground_a), "ground_b": str(a.ground_b),
                           "field_params": F["params"]},
                "cross_slope_A": cA, "cross_slope_B": cB,
-               "world_params": {"rho_A": rho_A, "rho_B": rho_B, "palm_A": palm_A, "palm_B": palm_B, "palm_rule": palm_rule,
-                                "shrub": a.shrub, "shrub_A": shrub_A, "shrub_B": shrub_B, "kind_seg": a.kind_seg,
-                                "calib": a.calib},
+               "world_params": {"rho_A": rho_A, "rho_B": rho_B, "kinds": sorted(enabled), "kind_seg": a.kind_seg,
+                                "calib": a.calib, "classes": str(veg.TABLE.name),
+                                **{f"{k}_{f}": r[f] for k, r in share.items() for f in ("A", "B", "rule", "on")}},
                "cameras": cams}, open(str(out).replace(".json", "_meta.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
     nA = sum(t["w"] > 0.5 for t in trees)
     print(f"지형 {len(x)}×{len(y)} 칸 ({x[-1] - x[0]:.0f} m × {y[-1] - y[0]:.0f} m, 지면 지도 {ground.shape[1]}×{ground.shape[0]}), 높이 {Z.min():.1f}~{Z.max():.1f} m, "
           f"가로 경사 {np.degrees(np.arctan(cA)):+.1f}° → {np.degrees(np.arctan(cB)):+.1f}°")
-    print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 덤불 {sum(t['kind'] == 'shrub' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}), "
+    print(f"나무 {len(trees)}그루 (" + "".join(f"{c['group']} {sum(t['kind'] == c['kind'] for t in trees)}, " for c in veg.subs(set(veg.KIND_TO_ADE)))
+          + f"부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}), "
           f"카메라 {len(cams)}대 + 중간 {len(subs)}대 + 좌우 {len(sides)}대 + 보정 {len(calib)}대" + (" — 보정 카메라만 렌더" if a.calib_only else ""))
     for x0_, x1_ in [(-a.pad_back, 0), (0, 15), (15, 30), (30, 45), (45, L), (L, L + a.pad_front)]:
         n = sum(x0_ <= t["x"] < x1_ for t in trees)

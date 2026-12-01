@@ -168,14 +168,14 @@ def splat_forward(da, Ca, Cb, f, W, H, fill=5):
 
 
 def kind_masks(rd, n, pal, inp, tag, dilate=3):
-    """T3: 종 분할 <n>_kind.png 에서 클래스(tree/palm/plant)마다 마스크 그림을 만들어 ComfyUI input 에 둔다.
+    """T3: 종 분할 <n>_kind.png 에서 식생 클래스(식생_클래스.json 의 ade)마다 마스크 그림을 만들어 ComfyUI input 에 둔다.
     면적 0.2 % 미만 클래스는 건너뛴다. 반환 = {클래스: input 안 이름}."""
     kp = rd / f"{n}_kind.png"
     if not kp.exists():
         raise SystemExit(f"{kp} 가 없다 — 12/01 빌더로 다시 렌더해야 _kind.png 가 나온다")
     seg = np.asarray(Image.open(kp).convert("RGB")).astype(np.int16)
     res = {}
-    for k in ("tree", "palm", "plant"):
+    for k in kfgen.veg.ADE_NAMES:
         if k not in pal:
             continue
         m = np.abs(seg - np.array(pal[k])).sum(-1) == 0

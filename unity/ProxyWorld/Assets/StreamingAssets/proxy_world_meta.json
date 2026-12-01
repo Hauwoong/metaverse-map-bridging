@@ -47,11 +47,21 @@
  "cross_slope_B": 0.03911980426016338,
  "world_params": {
   "rho_A": 1.0,
-  "rho_B": 0.2,
+  "rho_B": 0.25,
+  "kinds": [
+   "shrub"
+  ],
+  "kind_seg": true,
+  "calib": "결과/v3/대리세계/보정_덤불.json",
+  "classes": "식생_클래스.json",
   "palm_A": 0.0,
   "palm_B": 0.3315733956943915,
   "palm_rule": "linear",
-  "calib": "결과/v3/대리세계/보정.json"
+  "palm_on": true,
+  "shrub_A": 0.22764876227814676,
+  "shrub_B": 0.6900021745080449,
+  "shrub_rule": "linear",
+  "shrub_on": true
  },
  "cameras": [
   {

@@ -18,6 +18,7 @@
   python 코드/키프레임_생성.py --tag ipa --ipa 0.5
 """
 import argparse
+import importlib.util
 import json
 import shutil
 import time
@@ -34,11 +35,11 @@ PROMPT_B = ("photo of a wide white sand beach on a sunny day, a few small palm t
             "clear deep blue sky, bright sunlight, realistic, 35mm photo")
 # 12/01 T3: 개체별 마스크 텍스트 — 종 분할(<이름>_kind.png)의 ADE 클래스마다 이 문장을 그 영역에만 건다.
 # 전역 문장(A·B 를 w 로 섞은 것)은 하늘·지면 분위기를 맡고, 개체의 종은 이 문장이 정한다 (섞지 않는다).
-KIND_TEXT = {
-    "tree": "a tall cypress or eucalyptus tree with a thick trunk and dark green foliage",
-    "palm": "a palm tree with a thin curved trunk and a crown of long fronds",
-    "plant": "a low round green shrub, a bush close to the ground",
-}
+# 12/02: 문장은 식생_클래스.json 의 text (ADE 클래스 → 문장)
+_v = importlib.util.spec_from_file_location("veg", Path(__file__).resolve().parent / "식생_클래스.py")
+veg = importlib.util.module_from_spec(_v)
+_v.loader.exec_module(veg)
+KIND_TEXT = dict(veg.ADE_TEXT)
 NEG = "people, person, text, watermark, cartoon, painting, illustration, blurry, snow, building, house, fence"
 
 

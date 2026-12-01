@@ -1,0 +1,46 @@
+{
+ "설명": "식생 클래스 표 — 측정(환경값_측정) → 대리 세계(대리세계_사양) → 생성 조건(키프레임_생성·연쇄) → 채점(종_일치율) 이 같이 쓰는 한 라벨 공간. 규칙은 식생_클래스.py 머리말.",
+ "classes": [
+  {
+   "kind": "broadleaf",
+   "base": true,
+   "ade": "tree",
+   "rgb": [4, 200, 3],
+   "ade_words": ["tree"],
+   "group": "나무",
+   "overlay": [34, 139, 34],
+   "shape": "broadleaf",
+   "text": "a tall cypress or eucalyptus tree with a thick trunk and dark green foliage"
+  },
+  {
+   "kind": "palm",
+   "ade": "palm",
+   "rgb": [0, 82, 255],
+   "ade_words": ["palm", "palm tree"],
+   "group": "야자",
+   "overlay": [0, 200, 120],
+   "shape": "palm",
+   "text": "a palm tree with a thin curved trunk and a crown of long fronds",
+   "ratio": "야자비율",
+   "driver": "야자",
+   "stream": "main",
+   "optional": false,
+   "fallback": "quadratic"
+  },
+  {
+   "kind": "shrub",
+   "ade": "plant",
+   "rgb": [204, 255, 4],
+   "ade_words": ["plant", "flora", "plant life"],
+   "group": "덤불",
+   "overlay": [180, 230, 40],
+   "shape": "shrub",
+   "text": "a low round green shrub, a bush close to the ground",
+   "ratio": "덤불비율",
+   "driver": "야자",
+   "stream": "kind",
+   "optional": true,
+   "fallback": [0.0, 1.0]
+  }
+ ]
+}

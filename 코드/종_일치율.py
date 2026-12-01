@@ -18,6 +18,7 @@
 """
 import argparse
 import csv
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -27,9 +28,13 @@ from PIL import Image
 from scipy import ndimage
 
 SCORE_MODEL = "nvidia/segformer-b5-finetuned-ade-640-640"
-KINDS = ("tree", "palm", "plant")
-KIND_RGB = {"tree": (4, 200, 3), "palm": (0, 82, 255), "plant": (204, 255, 4)}   # ADE (mmseg ade.py), 대리세계_사양.ADE 와 같다
-LABEL_WORDS = {"tree": {"tree"}, "palm": {"palm", "palm tree"}, "plant": {"plant", "flora", "plant life"}}
+# 12/02: 종 목록·색·라벨 단어는 식생_클래스.json 에서 (측정·대리 세계와 같은 표)
+_v = importlib.util.spec_from_file_location("veg", Path(__file__).resolve().parent / "식생_클래스.py")
+veg = importlib.util.module_from_spec(_v)
+_v.loader.exec_module(veg)
+KINDS = tuple(veg.ADE_NAMES)
+KIND_RGB = {k: tuple(v) for k, v in veg.ADE_RGB.items()}
+LABEL_WORDS = veg.ADE_WORDS
 
 
 def kind_map(png):
