@@ -23,7 +23,8 @@ public static class ProxyWorldBuilder
     [Serializable] class Terrain_ { public float x0, dx, y0, dy, zmin, zmax, path_x0, path_x1; public int nx, ny, ground_nx, ground_ny; public string heights_file, ground_file; public string[] ground_classes; }
     // 나무 = 부품 목록 (사양 v3). 중심 c, 축 a(국소 위), 앞 f(국소 앞, a 에 수직), 크기 s = (너비, 축 방향 길이, 앞 방향 두께) — 전체 길이 m.
     [Serializable] class Part_ { public string kind; public float cx, cy, cz, ax, ay, az, fx, fy, fz, sx, sy, sz; }
-    [Serializable] class Tree_ { public float x, y, z, w, height; public string kind; public Part_[] parts; }
+    // seg = 생성 조건 분할 색 이름, kind_seg = 채점용 종 분할 색 이름 (12/01 T2). 비어 있으면 "tree" (옛 사양).
+    [Serializable] class Tree_ { public float x, y, z, w, height; public string kind, seg, kind_seg; public Part_[] parts; }
     [Serializable] class Cam_ { public int k; public float x, y, z, yaw_deg, pitch_deg, w_center, w_mean; }
     [Serializable] class Sub_ { public string name; public int k0; public float x, y, z, yaw_deg, pitch_deg, w_center, w_mean; }
     [Serializable] class Intr_ { public int width, height; public float vfov_deg; }
@@ -33,6 +34,14 @@ public static class ProxyWorldBuilder
     [Serializable] class Spec_ { public int version; public Terrain_ terrain; public Tree_[] trees; public Cam_[] cameras; public Sub_[] substeps; public Sub_[] sides; public Calib_[] calib; public int calib_only; public Intr_ intrinsics; public Pal_[] palette; }
 
     static Vector3 ToUnity(float x, float y, float z) => new Vector3(-y, z, x);
+
+    // 나무 재질은 (seg, kind_seg) 쌍마다 하나. 렌더할 때 색만 바꿔 _seg.png 와 _kind.png 두 장을 찍는다.
+    static readonly Dictionary<string, (Material mat, string seg, string kind)> treeMats = new Dictionary<string, (Material, string, string)>();
+    static string Or(string v, string d) => string.IsNullOrEmpty(v) ? d : v;
+    static void SetTreeColors(Dictionary<string, Color32> pal, bool kindPass)
+    {
+        foreach (var m in treeMats.Values) m.mat.color = pal[kindPass ? m.kind : m.seg];
+    }
 
     static string Root => Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));   // unity/
     static string OutDir => Path.Combine(Root, "out");
@@ -110,12 +119,22 @@ public static class ProxyWorldBuilder
 
     static void BuildTrees(Spec_ s, Dictionary<string, Color32> pal, Transform parent)
     {
-        var mat = new Material(Shader.Find("Unlit/Color")) { color = pal["tree"] };
-        AssetDatabase.CreateAsset(mat, "Assets/Scenes/ProxyTreeSeg.mat");
+        treeMats.Clear();
         var root = new GameObject("Trees").transform;
         root.SetParent(parent, false);
         int n = 0;
         foreach (var tr in s.trees)
+        {
+            string seg = Or(tr.seg, "tree"), ks = Or(tr.kind_seg, seg);
+            if (!pal.ContainsKey(seg) || !pal.ContainsKey(ks)) throw new Exception($"팔레트에 없는 나무 분할 색: {seg} / {ks}");
+            string key = seg + "|" + ks;
+            if (!treeMats.ContainsKey(key))
+            {
+                var m = new Material(Shader.Find("Unlit/Color")) { color = pal[seg] };
+                AssetDatabase.CreateAsset(m, $"Assets/Scenes/ProxyTreeSeg_{seg}_{ks}.mat");
+                treeMats[key] = (m, seg, ks);
+            }
+            var mat = treeMats[key].mat;
             foreach (var p in tr.parts)
             {
                 // 원기둥 기본: 지름 1, 높이 2 / 구 기본: 지름 1
@@ -129,6 +148,7 @@ public static class ProxyWorldBuilder
                 go.GetComponent<MeshRenderer>().sharedMaterial = mat;
                 n++;
             }
+        }
         Debug.Log($"[ProxyWorld] 나무 부품 {n}");
     }
 
@@ -163,6 +183,14 @@ public static class ProxyWorldBuilder
             segTex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
             segTex.Apply();
             File.WriteAllBytes(Path.Combine(OutDir, name + "_seg.png"), segTex.EncodeToPNG());
+
+            // 채점용 종 분할 (종_일치율.py): 나무 색만 kind_seg 로 바꿔 한 번 더
+            SetTreeColors(pal, true);
+            cam.Render();
+            segTex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
+            segTex.Apply();
+            File.WriteAllBytes(Path.Combine(OutDir, name + "_kind.png"), segTex.EncodeToPNG());
+            SetTreeColors(pal, false);
 
             cam.backgroundColor = Color.clear;   // 깊이 0 = 하늘
             cam.targetTexture = depRT;

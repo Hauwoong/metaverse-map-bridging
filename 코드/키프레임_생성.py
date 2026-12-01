@@ -32,6 +32,13 @@ PROMPT_A = ("photo of a footpath on a coastal hillside under cypress and eucalyp
             "fallen leaves on bare earth, dappled sunlight, sunny day, realistic, 35mm photo")
 PROMPT_B = ("photo of a wide white sand beach on a sunny day, a few small palm trees and low shrubs, "
             "clear deep blue sky, bright sunlight, realistic, 35mm photo")
+# 12/01 T3: 개체별 마스크 텍스트 — 종 분할(<이름>_kind.png)의 ADE 클래스마다 이 문장을 그 영역에만 건다.
+# 전역 문장(A·B 를 w 로 섞은 것)은 하늘·지면 분위기를 맡고, 개체의 종은 이 문장이 정한다 (섞지 않는다).
+KIND_TEXT = {
+    "tree": "a tall cypress or eucalyptus tree with a thick trunk and dark green foliage",
+    "palm": "a palm tree with a thin curved trunk and a crown of long fronds",
+    "plant": "a low round green shrub, a bush close to the ground",
+}
 NEG = "people, person, text, watermark, cartoon, painting, illustration, blurry, snow, building, house, fence"
 
 
@@ -102,6 +109,27 @@ def workflow(a, depth_name, seg_name, w, prefix, seed):
     wf["ks"] = {"class_type": "KSampler", "inputs": {"model": model, "positive": pos, "negative": neg,
                 "latent_image": ["lat", 0], "seed": seed, "steps": a.steps, "cfg": a.cfg,
                 "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": 1.0}}
+    return wf
+
+
+def add_kind_text(wf, masks, strength=1.0):
+    """T3: masks = {ADE 클래스: ComfyUI input 안 마스크 그림 이름}. 클래스마다 KIND_TEXT 를 그 영역에만 걸고
+    전역 섞은 조건('mix')과 합친다 — 이후 ControlNet·KSampler 가 'mix' 대신 합친 조건을 받는다."""
+    cur = ["mix", 0]
+    for k, img in masks.items():
+        wf[f"kt_{k}"] = {"class_type": "CLIPTextEncode", "inputs": {"text": KIND_TEXT[k], "clip": ["ckpt", 1]}}
+        wf[f"ki_{k}"] = {"class_type": "LoadImage", "inputs": {"image": img}}
+        wf[f"km_{k}"] = {"class_type": "ImageToMask", "inputs": {"image": [f"ki_{k}", 0], "channel": "red"}}
+        wf[f"kc_{k}"] = {"class_type": "ConditioningSetMask", "inputs": {"conditioning": [f"kt_{k}", 0], "mask": [f"km_{k}", 0],
+                         "strength": float(strength), "set_cond_area": "default"}}
+        wf[f"kx_{k}"] = {"class_type": "ConditioningCombine", "inputs": {"conditioning_1": cur, "conditioning_2": [f"kc_{k}", 0]}}
+        cur = [f"kx_{k}", 0]
+    if cur == ["mix", 0]:
+        return wf
+    for node in wf.values():                         # 'mix' 를 받던 곳(apD/apS/ks positive)을 합친 조건으로
+        for key, v in node["inputs"].items():
+            if v == ["mix", 0] and not node["class_type"] == "ConditioningCombine":
+                node["inputs"][key] = cur
     return wf
 
 

@@ -53,7 +53,8 @@ def fractions(seg_png, pal_names, pal_arr):
     seg = np.asarray(Image.open(seg_png).convert("RGB")).astype(np.int16)
     lab = np.abs(seg[:, :, None, :] - pal_arr[None, None]).sum(-1).argmin(-1)
     f = {n: float((lab == i).mean()) for i, n in enumerate(pal_names)}
-    return {"나무": f.get("tree", 0.0), "지면": sum(f.get(g, 0.0) for g in GROUND), "하늘": f.get("sky", 0.0)}
+    # 12/01: --kind-seg 면 나무가 tree/palm/plant 로 갈린다 — 실측 '나무' 그룹(tree+plant+palm)과 같게 합친다
+    return {"나무": sum(f.get(t, 0.0) for t in ("tree", "palm", "plant")), "지면": sum(f.get(g, 0.0) for g in GROUND), "하늘": f.get("sky", 0.0)}
 
 
 def main():

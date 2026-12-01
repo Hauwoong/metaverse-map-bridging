@@ -17,6 +17,14 @@ Unity 는 이 JSON 을 읽기만 한다 (`unity/ProxyWorld/Assets/Editor/ProxyWo
   trees     Poisson disk 후보 중 확률 ρ = w_나무·ρ_A + (1−w_나무)·ρ_B 로 남긴다.
             키는 w_나무 로 줄인다 (전이대의 나무는 낮다). 걷는 길(|y| < --path-half) 은 비운다.
             야자수 확률 π = w_야자·π_A + (1−w_야자)·π_B.
+            🔴 12/01 (계획 '12/01 리뷰', 시험 T2): --shrub 이면 야자가 아닌 나무 중 덤불 확률
+               σ = w_야자·σ_A + (1−w_야자)·σ_B 로 덤불(shrub — 낮고 넓은 잎 덩어리)을 둔다. σ = 덤불/(나무−야자),
+               실측 덤불비율(환경값_측정.py '덤불', ADE plant)에서. B 의 비야자를 활엽수로 지으면 '나무 윤곽 +
+               야자·덤불 문장' 으로 혼종이 나왔다 (wp05_R). 덤불 결정과 덤불 모양은 따로 된 난수로 뽑는다 —
+               배치·키·활엽수 모양은 --shrub 없이 지은 세계와 같고 종만 바뀐다 (T0 ↔ T2 통제 비교).
+            나무마다 seg (생성 조건 분할 색) 와 kind_seg (채점용 종 분할 색) 를 적는다. --kind-seg 면 seg = kind_seg
+            (broadleaf → tree, palm → palm, shrub → plant), 아니면 seg = tree (11/30 까지와 같다).
+            빌더는 두 장을 렌더한다: <이름>_seg.png (생성 조건), <이름>_kind.png (채점 — 종_일치율.py).
             모양 (v3, 11/30 진단): 부품 목록 — 원기둥(cyl)과 타원체(ell)를 위치·축·크기로. 빌더는 놓기만 한다.
               숲 쪽  기울어진 줄기(가늘어지는 3마디) + 위로 뻗는 가지 3~5개 + 가지 끝마다 작은 잎 덩어리 1~3개
                      → 실루엣이 울퉁불퉁하고 덩어리 사이로 하늘이 보인다.
@@ -52,7 +60,9 @@ import numpy as np
 
 # ADE20K (mmsegmentation ade.py) 색표 중 쓰는 것
 ADE = {"sky": [6, 230, 230], "tree": [4, 200, 3], "earth": [120, 120, 70], "sand": [160, 150, 20],
-       "grass": [4, 250, 7], "path": [255, 31, 0], "rock": [255, 41, 10], "plant": [204, 255, 4]}
+       "grass": [4, 250, 7], "path": [255, 31, 0], "rock": [255, 41, 10], "plant": [204, 255, 4],
+       "palm": [0, 82, 255]}                  # palm = ADE 72 (mmseg ade.py 에서 확인, 12/01)
+KIND_SEG = {"broadleaf": "tree", "palm": "palm", "shrub": "plant"}   # 종 → ADE 클래스
 
 
 def poisson_disk(x0, x1, y0, y1, r, rng, k=30):
@@ -170,6 +180,21 @@ def palm_parts(base, rng):
     return parts, H
 
 
+def shrub_parts(base, rng):
+    """덤불: 땅에 붙은 낮고 넓은 잎 덩어리 2~5개 (실제 B 해변의 low shrubs). 키 0.6~1.6 m, 너비 1~2.5 m."""
+    parts = []
+    Hs = rng.uniform(0.6, 1.6)
+    Ws = rng.uniform(1.0, 2.5)
+    for _ in range(int(rng.integers(2, 6))):
+        off = np.array([*rng.normal(scale=Ws * 0.25, size=2), 0.0])
+        wd = Ws * rng.uniform(0.45, 0.8)
+        ht = Hs * rng.uniform(0.6, 1.0)
+        ax = _unit(np.array([0, 0, 1.0]) + rng.normal(scale=0.15, size=3))
+        parts.append(_part("ell", base + off + np.array([0, 0, ht * 0.35]), ax, _perp(ax, rng),
+                           (wd, ht, wd * rng.uniform(0.7, 1.0))))
+    return parts, Hs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--field", required=True)
@@ -196,6 +221,10 @@ def main():
     ap.add_argument("--calib-only", action="store_true", help="빌더가 보정 카메라만 렌더한다")
     ap.add_argument("--env-a", default="결과/v3/환경값/A/summary.json", help="야자비율 기본값을 읽을 A 환경값")
     ap.add_argument("--env-b", default="결과/v3/환경값/B/summary.json", help="야자비율 기본값을 읽을 B 환경값")
+    ap.add_argument("--shrub", action="store_true", help="비야자 나무 일부를 덤불로 (T2). 없으면 11/30 세계와 같다")
+    ap.add_argument("--shrub-a", type=float, default=None, help="A 쪽 σ = 덤불/(나무−야자) (실측보다 우선)")
+    ap.add_argument("--shrub-b", type=float, default=None, help="B 쪽 σ (실측보다 우선). 실측도 없으면 A 0, B 1")
+    ap.add_argument("--kind-seg", action="store_true", help="생성 조건 분할을 종별 ADE 색으로 (tree/palm/plant, T2)")
     a = ap.parse_args()
 
     from scipy.ndimage import zoom
@@ -259,6 +288,20 @@ def main():
         iy = int(np.clip(np.round((py - y[0]) / dx), 0, len(y) - 1))
         return float(G[iy, ix])
 
+    def sigma(env_path, palm, override, fallback):
+        """σ = 덤불/(나무−야자). 실측 덤불비율은 덤불/나무 (야자 포함) 라서 비야자 안의 몫으로 바꾼다."""
+        if override is not None:
+            return float(override), "명령행"
+        sh = env_get(env_path, "덤불비율")
+        if sh is not None:
+            return float(np.clip(sh / max(1 - (palm or 0.0), 1e-6), 0, 1)), "실측"
+        return fallback, "기본값 (실측 덤불비율 없음 — T1 뒤에 다시)"
+    shrub_A, srcA = sigma(a.env_a, palm_A, a.shrub_a, 0.0)
+    shrub_B, srcB = sigma(a.env_b, palm_B, a.shrub_b, 1.0)
+    if a.shrub:
+        print(f"덤불: σ_A {shrub_A:.2f} [{srcA}] → σ_B {shrub_B:.2f} [{srcB}], 구동 = w_야자 (바다 쪽 구성)")
+    rng_kind = np.random.default_rng([a.seed, 1])                   # 덤불 결정·모양 — 주 난수열을 건드리지 않는다
+
     rng = np.random.default_rng(a.seed)
     cand = poisson_disk(float(x[0]), float(x[-1]), float(y[0]), float(y[-1]), a.tree_r, rng)
     trees = []
@@ -277,9 +320,14 @@ def main():
             kind = "palm"
         else:
             H = a.tree_h * scale * rng.uniform(0.8, 1.2)
-            parts = broadleaf_parts(np.array([px, py, z]), H, rng)
+            parts = broadleaf_parts(np.array([px, py, z]), H, rng)   # 덤불이 돼도 주 난수열은 똑같이 쓴다
             kind = "broadleaf"
-        trees.append({"x": float(px), "y": float(py), "z": z, "w": wt, "height": float(H), "kind": kind, "parts": parts})
+            if a.shrub and rng_kind.uniform() < wp * shrub_A + (1 - wp) * shrub_B:
+                parts, H = shrub_parts(np.array([px, py, z]), rng_kind)
+                kind = "shrub"
+        ks = KIND_SEG[kind]
+        trees.append({"x": float(px), "y": float(py), "z": z, "w": wt, "height": float(H), "kind": kind,
+                      "seg": ks if a.kind_seg else "tree", "kind_seg": ks, "parts": parts})
 
     # 보정 카메라 — 실측 e 를 잰 경계 구간 안에서, 실제 촬영의 화각·고개 각도로
     calib = []
@@ -358,13 +406,14 @@ def main():
                           "field_params": F["params"]},
                "cross_slope_A": cA, "cross_slope_B": cB,
                "world_params": {"rho_A": rho_A, "rho_B": rho_B, "palm_A": palm_A, "palm_B": palm_B, "palm_rule": palm_rule,
+                                "shrub": a.shrub, "shrub_A": shrub_A, "shrub_B": shrub_B, "kind_seg": a.kind_seg,
                                 "calib": a.calib},
                "cameras": cams}, open(str(out).replace(".json", "_meta.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
     nA = sum(t["w"] > 0.5 for t in trees)
     print(f"지형 {len(x)}×{len(y)} 칸 ({x[-1] - x[0]:.0f} m × {y[-1] - y[0]:.0f} m, 지면 지도 {ground.shape[1]}×{ground.shape[0]}), 높이 {Z.min():.1f}~{Z.max():.1f} m, "
           f"가로 경사 {np.degrees(np.arctan(cA)):+.1f}° → {np.degrees(np.arctan(cB)):+.1f}°")
-    print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}), "
+    print(f"나무 {len(trees)}그루 (야자 {sum(t['kind'] == 'palm' for t in trees)}, 덤불 {sum(t['kind'] == 'shrub' for t in trees)}, 부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}), "
           f"카메라 {len(cams)}대 + 중간 {len(subs)}대 + 좌우 {len(sides)}대 + 보정 {len(calib)}대" + (" — 보정 카메라만 렌더" if a.calib_only else ""))
     for x0_, x1_ in [(-a.pad_back, 0), (0, 15), (15, 30), (30, 45), (45, L), (L, L + a.pad_front)]:
         n = sum(x0_ <= t["x"] < x1_ for t in trees)

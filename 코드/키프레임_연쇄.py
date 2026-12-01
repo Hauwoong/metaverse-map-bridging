@@ -167,6 +167,27 @@ def splat_forward(da, Ca, Cb, f, W, H, fill=5):
     return db
 
 
+def kind_masks(rd, n, pal, inp, tag, dilate=3):
+    """T3: 종 분할 <n>_kind.png 에서 클래스(tree/palm/plant)마다 마스크 그림을 만들어 ComfyUI input 에 둔다.
+    면적 0.2 % 미만 클래스는 건너뛴다. 반환 = {클래스: input 안 이름}."""
+    kp = rd / f"{n}_kind.png"
+    if not kp.exists():
+        raise SystemExit(f"{kp} 가 없다 — 12/01 빌더로 다시 렌더해야 _kind.png 가 나온다")
+    seg = np.asarray(Image.open(kp).convert("RGB")).astype(np.int16)
+    res = {}
+    for k in ("tree", "palm", "plant"):
+        if k not in pal:
+            continue
+        m = np.abs(seg - np.array(pal[k])).sum(-1) == 0
+        if m.mean() < 0.002:
+            continue
+        m = ndimage.binary_dilation(m, iterations=dilate)
+        name = f"chain_{tag}_{n}_kind_{k}.png"
+        Image.fromarray((m * 255).astype(np.uint8)).convert("RGB").save(inp / name)
+        res[k] = f"v3kf/{name}"
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tag", required=True)
@@ -190,6 +211,11 @@ def main():
     ap.add_argument("--side-colormatch", type=int, default=1, help="좌·우 뷰: 뒤 출처 색을 겹친 화소로 앞 출처에 맞춘다 (0 = 끔)")
     ap.add_argument("--side-seam", type=float, default=0.6, help="좌·우 뷰: 출처 경계 띠의 최소 다시 그리기 강도 (0 = 끔)")
     ap.add_argument("--side-seam-px", type=int, default=12, help="출처 경계 띠 반폭 (px)")
+    ap.add_argument("--side-range", type=int, nargs=2, default=None, metavar=("K0", "K1"),
+                    help="좌·우 뷰를 웨이포인트 K0~K1 자리만 (시험용, 예: 4 6). 범위 첫 자리는 정면에서만 옮긴다")
+    ap.add_argument("--kind-text", action="store_true",
+                    help="T3: 종 분할(_kind.png)의 클래스마다 개체 문장을 그 영역에만 건다 (키프레임_생성.KIND_TEXT)")
+    ap.add_argument("--kind-text-strength", type=float, default=1.0)
     a = ap.parse_args()
 
     rd = Path(a.renders)
@@ -293,6 +319,8 @@ def main():
 
         wf = kfgen.workflow(g, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", cb["w_mean"], f"v3kf_{a.tag}_{n}",
                             g.seed + i * a.seed_step)
+        if a.kind_text:
+            kfgen.add_kind_text(wf, kind_masks(rd, n, pal, inp, a.tag), a.kind_text_strength)
         wf |= {
             "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_warp.png"}},
             "imgM": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_mask.png"}},
@@ -333,6 +361,9 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
     fronts = {c["name"] if "name" in c else f"wp{c['k']:02d}": c for c in spec["cameras"] + spec.get("substeps", [])}
     sides = sorted(spec.get("sides", []), key=lambda s_: (s_["x"], s_["name"][-1]))
     assert sides, "사양에 sides 가 없다 — 대리세계_사양.py --side-yaw 로 다시 짓는다"
+    order = {s_["name"]: j for j, s_ in enumerate(sides)}   # 시드 순번 — 범위를 잘라도 전체 실행과 같은 시드
+    if a.side_range:                                 # 시험용: 이 웨이포인트 자리만
+        sides = [s_ for s_ in sides if a.side_range[0] <= s_["k0"] <= a.side_range[1]]
     dep = {}
 
     def depth(n):
@@ -417,7 +448,9 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
                            (rd / f"{n}_depth_cn.png", f"{n}_depth_cn.png"), (rd / f"{n}_seg.png", f"{n}_seg.png")):
             shutil.copy(src_, inp / dst_)
         wf = kfgen.workflow(g, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", b["w_mean"], f"v3kf_{a.tag}_{n}",
-                            g.seed + 5000 + i * a.seed_step)
+                            g.seed + 5000 + order[n] * a.seed_step)
+        if a.kind_text:
+            kfgen.add_kind_text(wf, kind_masks(rd, n, pal, inp, a.tag), a.kind_text_strength)
         wf |= {
             "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_warp.png"}},
             "imgM": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_mask.png"}},

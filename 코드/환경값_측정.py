@@ -13,6 +13,12 @@
    - 🔴 모래 ↔ 흙 이 마른 풀 ↔ 흙처럼 프레임마다 뒤집히는지 frames.csv 로 반드시 확인할 것.
      뒤집히면 모래비율 대신 지면 색(밝기·녹색도)으로 대신한다.
 
+🔴 12/01 (계획 '12/01 리뷰', 시험 T1): ADE 'plant'(덤불·관목)를 '나무' 에서 떼어 '덤불' 그룹으로 센다.
+   '나무' 는 그대로 tree + palm + plant 의 합이라 e 는 바뀌지 않고, 구성 비율 덤불비율 = 덤불/나무 가 늘어난다
+   (csv·summary 에만 — E_KEYS 는 그대로, 환경필드.py 를 건드리지 않는다). 대리 세계가 B 의 비야자를 활엽수로
+   지어 혼종이 나왔다 → 덤불을 따로 짓기 위한 값. 🔴 아래 풀↔흙 처럼 tree↔plant 가 프레임마다 뒤집히는지
+   끝에 찍는 '덤불 안정성' 으로 먼저 본다.
+
 🔴 '흙·바위' 와 '풀' 을 e 에서 따로 두지 않는다 (2026-11-29 실측).
    B(마른 평원)의 똑같이 생긴 마른 땅이 프레임에 따라 earth 로 갔다가 grass/field 로
    갔다: 풀 비율이 0.00 → 0.45 → 0.81 → 0.00 으로 뒤집혔다. 분할 모델은 마른 풀과
@@ -65,7 +71,8 @@ SCORE_MODEL = "nvidia/segformer-b5-finetuned-ade-640-640"
 # 그룹 → ADE20K 라벨 이름에 들어 있는 단어. 라벨은 "tree", "earth, ground",
 # "rock, stone" 처럼 쉼표로 동의어가 붙어 있으므로 동의어 단위로 정확히 맞춘다.
 GROUPS = {
-    "나무": ["tree", "plant", "flora", "plant life"],
+    "나무": ["tree"],
+    "덤불": ["plant", "flora", "plant life"],                      # 12/01 T1: 나무에서 떼어 낸다 (합은 같다)
     "야자": ["palm", "palm tree"],
     "흙바위": ["earth", "ground", "rock", "stone", "mountain", "mount",
              "hill", "dirt track", "land", "soil"],
@@ -79,7 +86,7 @@ GROUPS = {
 # 환경값 벡터 e. 앞 넷은 화소 비율(합 1), 가운데 셋은 구성 비율, 뒤 셋은 이미지 통계.
 E_KEYS = ["나무", "지면", "하늘", "기타", "야자비율", "모래비율", "길비율", "지면녹색도", "밝기", "색온도"]
 ALL_KEYS = list(GROUPS) + ["기타"]
-COLORS = {"나무": (34, 139, 34), "야자": (0, 200, 120), "흙바위": (160, 110, 60), "모래": (230, 210, 140), "풀": (150, 220, 80),
+COLORS = {"나무": (34, 139, 34), "덤불": (180, 230, 40), "야자": (0, 200, 120), "흙바위": (160, 110, 60), "모래": (230, 210, 140), "풀": (150, 220, 80),
           "하늘": (110, 170, 255), "길": (200, 200, 200), "사람": (255, 0, 200),
           "기타": (40, 40, 40)}
 
@@ -215,8 +222,10 @@ def main():
         luma_all, cct_all = image_stats(arr)                        # 비교용: 화면 전체 (11/30 이전 정의)
         row = {"frame": f.name, "t": i / max(len(frames) - 1, 1)}
         row.update({k: float(frac[j]) for j, k in enumerate(ALL_KEYS)})
-        # e 를 닫는다: 나무(+야자) + 지면(흙바위+모래+풀+길) + 하늘 + 기타(+사람) = 1
-        row["나무"] = row["나무"] + row["야자"]
+        # e 를 닫는다: 나무(+야자+덤불) + 지면(흙바위+모래+풀+길) + 하늘 + 기타(+사람) = 1
+        row["나무만"] = row["나무"]
+        row["나무"] = row["나무"] + row["야자"] + row["덤불"]
+        row["덤불비율"] = row["덤불"] / row["나무"] if row["나무"] > 1e-3 else float("nan")
         row["지면"] = row["흙바위"] + row["모래"] + row["풀"] + row["길"]
         row["기타"] = row["기타"] + row["사람"]
         row["야자비율"] = row["야자"] / row["나무"] if row["나무"] > 1e-3 else float("nan")
@@ -233,7 +242,7 @@ def main():
         if i % 20 == 0:
             print(f"[{i + 1}/{len(frames)}] {f.name} " + " ".join(f"{k}={row[k]:.2f}" for k in E_KEYS[:8] + ["사람"]))  # noqa
 
-    keys = list(dict.fromkeys(ALL_KEYS + E_KEYS + ["밝기_전체", "색온도_전체"]))
+    keys = list(dict.fromkeys(ALL_KEYS + E_KEYS + ["덤불비율", "나무만", "밝기_전체", "색온도_전체"]))
     with open(out / "frames.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=["frame", "t"] + keys)
         w.writeheader()
@@ -264,6 +273,13 @@ def main():
         print(f"  {part:4s} e: " + " ".join(f"{k}={m[k]:.3f}" for k in E_KEYS[:8]) + f" 밝기={m['밝기']:.3f} 색온도={m['색온도']:.0f}K"
               + f"  | (전체 화면: 밝기={m['밝기_전체']:.3f} 색온도={m['색온도_전체']:.0f}K) (흙바위={m['흙바위']:.3f} 모래={m['모래']:.3f} 풀={m['풀']:.3f} 길={m['길']:.3f})")
     print(f"  사람이 보이는 프레임 {len(summary['person_frames'])}/{len(rows)}")
+    # T1 덤불 안정성: 이웃 측정 프레임 사이 덤불비율이 크게 뛰면(풀↔흙 11/29: 0.00 → 0.45 → 0.81 → 0.00) 라벨을 못 믿는다
+    sh = np.array([r["덤불비율"] for r in rows], float)
+    ok = ~np.isnan(sh)
+    if ok.sum() >= 3:
+        d = np.abs(np.diff(sh[ok]))
+        print(f"  덤불 안정성: 덤불비율 평균 {np.nanmean(sh):.3f} ± {np.nanstd(sh):.3f}, 이웃 프레임 |Δ| 중앙 {np.median(d):.3f} "
+              f"/ 90% {np.percentile(d, 90):.3f}, |Δ| > 0.3 인 곳 {int((d > 0.3).sum())}/{len(d)}  (나무 있는 프레임 {ok.sum()})")
     print(f"→ {out}")
 
 
