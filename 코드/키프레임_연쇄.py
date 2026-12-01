@@ -483,7 +483,9 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
     rows = []                                           # 확인용: 웨이포인트마다 좌 | 정면 | 우
     for c in spec["cameras"]:
         fn_ = f"wp{c['k']:02d}"
-        rows += [(f"{fn_}_L", Image.open(out / f"{fn_}_L.png")), (f"{fn_} w={c['w_mean']:.2f}", Image.open(out / f"{fn_}.png")),
+        if not (out / f"{fn_}_L.png").exists():         # --side-range 밖은 옆 뷰가 없다
+            continue
+        rows +=[(f"{fn_}_L", Image.open(out / f"{fn_}_L.png")), (f"{fn_} w={c['w_mean']:.2f}", Image.open(out / f"{fn_}.png")),
                  (f"{fn_}_R", Image.open(out / f"{fn_}_R.png"))]
     kfgen_tiles_sheet(rows, out / "sides_strip.jpg", cols=3)
     json.dump({"args": vars(a), "steps": stats}, open(out / "sides_params.json", "w"), indent=1, default=str)
