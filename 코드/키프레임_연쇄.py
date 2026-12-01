@@ -216,7 +216,17 @@ def main():
     ap.add_argument("--kind-text", action="store_true",
                     help="T3: 종 분할(_kind.png)의 클래스마다 개체 문장을 그 영역에만 건다 (키프레임_생성.KIND_TEXT)")
     ap.add_argument("--kind-text-strength", type=float, default=1.0)
+    ap.add_argument("--args-from", default=None,
+                    help="이 태그(unity/out/kf/<태그>/params.json)의 연쇄 인자를 기본값으로 — 시험을 기준선과 같은 설정으로 돌린다. "
+                         "tag·sides·sides-only·side-range·kind-text 는 가져오지 않고, 명령행에 쓴 값이 이긴다")
     a = ap.parse_args()
+    if a.args_from:
+        saved = json.load(open(Path(a.renders) / "kf" / a.args_from / "params.json"))["args"]
+        skip = {"tag", "sides", "sides_only", "side_range", "kind_text", "kind_text_strength", "args_from", "renders", "spec"}
+        known = {act.dest for act in ap._actions}
+        ap.set_defaults(**{k: v for k, v in saved.items() if k in known and k not in skip})
+        a = ap.parse_args()
+        print("인자 (--args-from", a.args_from + "):", {k: v for k, v in vars(a).items() if k in saved and k not in skip})
 
     rd = Path(a.renders)
     g = argparse.Namespace(**json.load(open(rd / "kf" / a.base / "params.json")))
