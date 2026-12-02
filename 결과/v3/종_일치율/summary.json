@@ -1,17 +1,15 @@
 {
  "args": {
   "tag": [
-   "T0=drv_sub_cn08_k01_cum15:unity/out/T0_kind",
-   "T2=t2_kindseg:unity/out/T2_kind",
-   "T3a=t3_text:unity/out/T3a_kind",
-   "T3b=t3_both:unity/out/T2_kind"
+   "T3b=t3b_full:unity/out/T3b_full_kind",
+   "O=origin_try:unity/out/origin_kind"
   ],
   "renders": "unity/out",
   "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
   "views": "sides",
   "range": [
    4,
-   6
+   8
   ],
   "model": "nvidia/segformer-b5-finetuned-ade-640-640",
   "erode": 2,
@@ -21,26 +19,34 @@
   "device": null
  },
  "summary": {
-  "T0": {
-   "views": 20,
+  "T3b": {
+   "views": 28,
    "by_kind": {
     "tree": {
-     "px": 765881,
-     "veg": 549923,
-     "hit": 313009,
-     "comps": 160,
-     "hybrid": 13,
-     "wrong": 53
+     "px": 419808,
+     "veg": 303085,
+     "hit": 188962,
+     "comps": 114,
+     "hybrid": 3,
+     "wrong": 42
     },
     "palm": {
-     "px": 82705,
-     "veg": 20804,
-     "hit": 18767,
-     "comps": 27,
+     "px": 439073,
+     "veg": 233785,
+     "hit": 227933,
+     "comps": 112,
      "hybrid": 0,
-     "wrong": 0
+     "wrong": 2
     },
     "plant": {
+     "px": 269976,
+     "veg": 133364,
+     "hit": 114881,
+     "comps": 123,
+     "hybrid": 0,
+     "wrong": 9
+    },
+    "building": {
      "px": 0,
      "veg": 0,
      "hit": 0,
@@ -50,90 +56,40 @@
     }
    }
   },
-  "T2": {
-   "views": 20,
+  "O": {
+   "views": 28,
    "by_kind": {
     "tree": {
-     "px": 397961,
-     "veg": 294309,
-     "hit": 188502,
-     "comps": 59,
-     "hybrid": 2,
-     "wrong": 16
+     "px": 2741660,
+     "veg": 2333506,
+     "hit": 1270754,
+     "comps": 133,
+     "hybrid": 20,
+     "wrong": 54
     },
     "palm": {
-     "px": 85979,
-     "veg": 30398,
-     "hit": 28699,
-     "comps": 30,
-     "hybrid": 0,
-     "wrong": 0
-    },
-    "plant": {
-     "px": 174655,
-     "veg": 68799,
-     "hit": 26447,
-     "comps": 110,
-     "hybrid": 3,
-     "wrong": 20
-    }
-   }
-  },
-  "T3a": {
-   "views": 20,
-   "by_kind": {
-    "tree": {
-     "px": 397961,
-     "veg": 293960,
-     "hit": 241163,
-     "comps": 59,
-     "hybrid": 5,
-     "wrong": 15
-    },
-    "palm": {
-     "px": 85979,
-     "veg": 29766,
-     "hit": 28188,
-     "comps": 30,
-     "hybrid": 0,
-     "wrong": 0
-    },
-    "plant": {
-     "px": 174655,
-     "veg": 58722,
-     "hit": 31882,
-     "comps": 110,
-     "hybrid": 2,
+     "px": 240507,
+     "veg": 192001,
+     "hit": 152560,
+     "comps": 95,
+     "hybrid": 18,
      "wrong": 13
-    }
-   }
-  },
-  "T3b": {
-   "views": 20,
-   "by_kind": {
-    "tree": {
-     "px": 397961,
-     "veg": 310030,
-     "hit": 266341,
-     "comps": 59,
-     "hybrid": 2,
-     "wrong": 14
-    },
-    "palm": {
-     "px": 85979,
-     "veg": 33035,
-     "hit": 31264,
-     "comps": 30,
-     "hybrid": 0,
-     "wrong": 0
     },
     "plant": {
-     "px": 174655,
-     "veg": 49086,
-     "hit": 19558,
-     "comps": 110,
-     "hybrid": 2,
-     "wrong": 13
+     "px": 932979,
+     "veg": 405589,
+     "hit": 364804,
+     "comps": 117,
+     "hybrid": 1,
+     "wrong": 1
+    },
+    "building": {
+     "px": 1575378,
+     "veg": 1534936,
+     "hit": 1523742,
+     "comps": 64,
+     "hybrid": 0,
+     "wrong": 1
     }
    }
   }
