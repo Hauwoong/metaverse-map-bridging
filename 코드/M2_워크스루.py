@@ -38,6 +38,9 @@ def main():
     ap.add_argument("--eye", type=float, default=1.6)
     ap.add_argument("--fps", type=int, default=24)
     ap.add_argument("--unity", default=UNITY)
+    ap.add_argument("--sky", action="store_true", help="12/03 신경 하늘: 배경을 A·B 파노라마 (Assets/Sky) 를 w(x) 로 섞은 하늘 상자로")
+    ap.add_argument("--field", default=str(ROOT / "결과/v3/필드/대리세계/field.json"))
+    ap.add_argument("--sky-comp", default="화풍")
     a = ap.parse_args()
 
     spec = json.load(open(a.spec, encoding="utf-8"))
@@ -60,14 +63,17 @@ def main():
     offs = [float(v) for v in a.offsets.split(",")]
     xs = np.arange(a.x0, a.x1 + 1e-6, a.step)
     shots = []
+    fld = json.load(open(a.field, encoding="utf-8"))
+    wsky = lambda x: float(np.interp(x, fld["x_m"], fld["w_comp_center"][a.sky_comp], left=1.0, right=0.0))
     for oy in offs:
         for i, x in enumerate(xs):
             p = np.array([x, oy, zt(x, oy) + a.eye])
             shots.append({"name": f"y{oy:+.0f}_{i:04d}", "pos": (S2U @ p).tolist(), "fwd": (S2U @ np.array([1.0, 0, 0])).tolist(),
-                          "up": (S2U @ np.array([0, 0, 1.0])).tolist(), "vfov": spec["intrinsics"]["vfov_deg"]})
+                          "up": (S2U @ np.array([0, 0, 1.0])).tolist(), "vfov": spec["intrinsics"]["vfov_deg"],
+                          "sky_w": wsky(x)})
     pal = {p_["name"]: (p_["r"], p_["g"], p_["b"]) for p_ in spec["palette"]}
     cfg = {"out_dir": str(out).replace("\\", "/"), "width": spec["intrinsics"]["width"], "height": spec["intrinsics"]["height"],
-           "sky": [c / 255 for c in pal["sky"]], "modes": ["splat"],
+           "sky": [c / 255 for c in pal["sky"]], "modes": ["splat"], "sky_blend": bool(a.sky),
            "splats": [{"name": "merged", "path": str(Path(a.ply).resolve()).replace("\\", "/"), "m": m.ravel().tolist()}], "shots": shots}
     cp = out / "walk.json"
     json.dump(cfg, open(cp, "w", encoding="utf-8"), indent=1)

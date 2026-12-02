@@ -25,9 +25,10 @@ using UnityEngine;
 public static class SplatOverlay
 {
     [Serializable] class Splat_ { public string name, path; public float[] m; }
-    [Serializable] class Shot_ { public string name; public float[] pos, fwd, up; public float vfov; }
+    // sky_w (12/03): sky_blend 이면 이 샷의 신경 하늘 w (A 의 몫) — 스플랫 샷 배경을 SkyBlend 하늘 상자로
+    [Serializable] class Shot_ { public string name; public float[] pos, fwd, up; public float vfov; public float sky_w; }
     // modes: 찍을 것 (splat / both / proxy). 비어 있으면 셋 다. 워크스루는 splat 만.
-    [Serializable] class Cfg_ { public string out_dir; public int width, height; public float[] sky; public Splat_[] splats; public Shot_[] shots; public string[] modes; }
+    [Serializable] class Cfg_ { public string out_dir; public int width, height; public float[] sky; public Splat_[] splats; public Shot_[] shots; public string[] modes; public bool sky_blend; }
 
     static string Arg(string key)
     {
@@ -96,6 +97,18 @@ public static class SplatOverlay
         var rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
         var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
         var sky = new Color(cfg.sky[0], cfg.sky[1], cfg.sky[2]);
+        Material skyMat = null;
+        if (cfg.sky_blend)
+        {
+            skyMat = new Material(Shader.Find("Skybox/SkyBlend"));
+            foreach (var n in new[] { "A", "B" })
+            {
+                var ti = (TextureImporter)AssetImporter.GetAtPath($"Assets/Sky/sky_{n}.png");
+                if (ti != null) { ti.mipmapEnabled = false; ti.wrapModeV = TextureWrapMode.Clamp; ti.textureCompression = TextureImporterCompression.Uncompressed; ti.SaveAndReimport(); }
+                skyMat.SetTexture("_Tex" + n, AssetDatabase.LoadAssetAtPath<Texture2D>($"Assets/Sky/sky_{n}.png"));
+            }
+            RenderSettings.skybox = skyMat;
+        }
 
         void Shot(string file, bool showProxy, Color bg)
         {
@@ -123,7 +136,9 @@ public static class SplatOverlay
         foreach (var s in cfg.shots)
         {
             Place(s);
+            if (skyMat != null) { skyMat.SetFloat("_Blend", s.sky_w); cam.clearFlags = CameraClearFlags.Skybox; }
             if (Want("splat")) Shot(s.name + "_splat.png", false, Color.black);
+            cam.clearFlags = CameraClearFlags.SolidColor;
             if (Want("both")) Shot(s.name + "_both.png", true, sky);
         }
         foreach (var r in rs) r.gameObject.SetActive(false);

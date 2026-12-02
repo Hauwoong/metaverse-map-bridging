@@ -19,7 +19,8 @@ using UnityEngine.Rendering;
 
 public static class M2Walk
 {
-    [Serializable] class Cfg_ { public string ply; public float[] m; public float[] start; }
+    // sky_xs·sky_ws (12/03): 있으면 신경 하늘 A·B 파노라마 (Assets/Sky/sky_{A,B}.png) 를 w(x) 로 섞는 하늘 상자를 쓴다
+    [Serializable] class Cfg_ { public string ply; public float[] m; public float[] start; public float[] sky_xs; public float[] sky_ws; }
 
     static string Arg(string key)
     {
@@ -85,6 +86,32 @@ public static class M2Walk
         var fp = player.AddComponent<FirstPersonWalk>();
         fp.head = head.transform;
         fp.proxyVisual = visual;
+
+        if (cfg.sky_xs != null && cfg.sky_xs.Length > 1)
+        {
+            foreach (var n in new[] { "A", "B" })
+            {
+                var ti = (TextureImporter)AssetImporter.GetAtPath($"Assets/Sky/sky_{n}.png");
+                if (ti != null)
+                {
+                    ti.mipmapEnabled = false;
+                    ti.wrapModeU = TextureWrapMode.Repeat;
+                    ti.wrapModeV = TextureWrapMode.Clamp;
+                    ti.textureCompression = TextureImporterCompression.Uncompressed;
+                    ti.SaveAndReimport();
+                }
+            }
+            var mat = new Material(Shader.Find("Skybox/SkyBlend"));
+            mat.SetTexture("_TexA", AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Sky/sky_A.png"));
+            mat.SetTexture("_TexB", AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Sky/sky_B.png"));
+            AssetDatabase.CreateAsset(mat, "Assets/Sky/SkyBlend.mat");
+            RenderSettings.skybox = mat;
+            cam.clearFlags = CameraClearFlags.Skybox;
+            var sb = player.AddComponent<SkyBlend>();
+            sb.target = player.transform;
+            sb.xs = cfg.sky_xs;
+            sb.ws = cfg.sky_ws;
+        }
 
         var light = new GameObject("Sun").AddComponent<Light>();
         light.type = LightType.Directional;
