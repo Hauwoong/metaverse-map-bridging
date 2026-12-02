@@ -43,6 +43,8 @@ def kind_map(png):
     out = np.zeros(seg.shape[:2], np.int8)
     for i, k in enumerate(KINDS, 1):
         out[np.abs(seg - np.array(KIND_RGB[k])).sum(-1) == 0] = i
+    for name, rgb in veg.variant_palette().items():   # 12/02 출처 세계 모드: '<ade>@<세계>' 색 → 그 클래스
+        out[np.abs(seg - np.array(rgb)).sum(-1) == 0] = KINDS.index(veg.ade_of(name)) + 1
     return out
 
 

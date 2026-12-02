@@ -40,7 +40,9 @@ _v = importlib.util.spec_from_file_location("veg", Path(__file__).resolve().pare
 veg = importlib.util.module_from_spec(_v)
 _v.loader.exec_module(veg)
 KIND_TEXT = dict(veg.ADE_TEXT)
-NEG = "people, person, text, watermark, cartoon, painting, illustration, blurry, snow, building, house, fence"
+NEG = "people, person, text, watermark, cartoon, painting, illustration, blurry, snow, building, house, fence, wind turbine"
+# 12/02: 'wind turbine' 추가 (wp03–05 먼 풍력발전기). 출처 세계 모드에 건물이 있으면 키프레임_연쇄.py 가 building·house 를 뺀다.
+NEG_STRUCT = ("building", "house")
 
 
 def post(wf):
@@ -113,12 +115,15 @@ def workflow(a, depth_name, seg_name, w, prefix, seed):
     return wf
 
 
-def add_kind_text(wf, masks, strength=1.0):
-    """T3: masks = {ADE 클래스: ComfyUI input 안 마스크 그림 이름}. 클래스마다 KIND_TEXT 를 그 영역에만 걸고
-    전역 섞은 조건('mix')과 합친다 — 이후 ControlNet·KSampler 가 'mix' 대신 합친 조건을 받는다."""
+def add_kind_text(wf, masks, strength=1.0, texts=None):
+    """T3: masks = {종 분할 이름: ComfyUI input 안 마스크 그림 이름}. 이름마다 문장을 그 영역에만 걸고
+    전역 섞은 조건('mix')과 합친다 — 이후 ControlNet·KSampler 가 'mix' 대신 합친 조건을 받는다.
+    texts: 12/02 출처 세계 모드 — 사양의 object_texts ('tree@B' → B 의 둥근 나무 문장). 없으면 ADE 클래스 → KIND_TEXT."""
     cur = ["mix", 0]
-    for k, img in masks.items():
-        wf[f"kt_{k}"] = {"class_type": "CLIPTextEncode", "inputs": {"text": KIND_TEXT[k], "clip": ["ckpt", 1]}}
+    for name, img in masks.items():
+        k = name.replace("@", "_")                   # 노드 이름
+        text = (texts or KIND_TEXT)[name]
+        wf[f"kt_{k}"] = {"class_type": "CLIPTextEncode", "inputs": {"text": text, "clip": ["ckpt", 1]}}
         wf[f"ki_{k}"] = {"class_type": "LoadImage", "inputs": {"image": img}}
         wf[f"km_{k}"] = {"class_type": "ImageToMask", "inputs": {"image": [f"ki_{k}", 0], "channel": "red"}}
         wf[f"kc_{k}"] = {"class_type": "ConditioningSetMask", "inputs": {"conditioning": [f"kt_{k}", 0], "mask": [f"km_{k}", 0],

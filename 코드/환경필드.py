@@ -20,6 +20,9 @@
     모래        바다 거리         모래는 바다가 만든다                지면 종류(모래), 길이 모래에 묻힘
     녹색        지형 경사         급경사·염분은 풀을 줄인다 (경사 항)   지면 색 목표 (대리 세계 형태는 안 바꾼다)
     화풍 w_s    성분 평균         '어느 장면에 가까운가'               텍스트·IP-Adapter 가중치 (키프레임_생성.py 의 w)
+    개체 w_o    --obj-driver      12/02 리뷰 문제 3: 개체마다 출처 세계   대리세계_사양.py --origin 의 출처 세계 확률
+               (기본 mean = 네 성분 평균)  (A/B) 를 이 하나로 뽑는다 — 클래스·모양·크기·문장이 모두 따라간다
+               웨이포인트 배치·화풍에는 넣지 않는다 (옛 필드와 같은 웨이포인트)
 
    - 여기서 내는 w_k 는 단위 없는 가중치다. 실제 세계 매개변수(나무 밀도 등)는 대리세계_사양.py 가
      보정값(대리세계_보정.py)으로 바꾼다. 화면 비율 목표 e(x) 는 대리 세계를 렌더해서 얻는다 —
@@ -161,6 +164,8 @@ def main():
     ap.add_argument("--uniform-mix", "--alpha", dest="uniform_mix", type=float, default=0.3,
                     help="equal-e 에 섞는 균등 배치 비율 (--alpha 는 옛 이름 — 경사 항 α 와 헷갈려 바꿨다)")
     ap.add_argument("--max-gap", type=float, default=10.0, help="웨이포인트 사이 최대 간격 (m)")
+    ap.add_argument("--obj-driver", choices=["mean", "altitude", "sea"], default="mean",
+                    help="'개체' 성분 (출처 세계 확률): mean = 네 성분 평균, altitude = w_나무 와 같게, sea = w_야자 와 같게")
     ap.add_argument("--width", type=float, default=12.0, help="격자 좌우 폭 (m)")
     ap.add_argument("--grid", type=float, default=0.25, help="2D 격자 간격 (m)")
     a = ap.parse_args()
@@ -223,6 +228,7 @@ def main():
             W = np.broadcast_to(1 - x / L, X.shape).copy()
         comps = {k: W for k in COMPONENTS}
     comps["화풍"] = np.mean([comps[k] for k in COMPONENTS], axis=0)
+    comps["개체"] = {"mean": comps["화풍"], "altitude": comps["나무"], "sea": comps["야자"]}[a.obj_driver].copy()
 
     # 웨이포인트 배치. 🔴 균등 배치는 날카로운 전이를 두 웨이포인트 '사이' 에 통째로 넣는다 (11/29).
     # equal-e: 성분별 열 평균 w̄_k 의 변화량 √(평균_k (Δw̄_k)²) 를 누적해 등분 (+ 균등 배치를 섞는다).
@@ -259,7 +265,7 @@ def main():
     res = {"version": 2,
            "params": vars(a) | {"h0_used": h0, "sea_x_used": sea_x, "slope_c_used": slope_c,
                                 "s_A": sA, "s_B": sB, "cross_A": cA, "cross_B": cB},
-           "components": COMPONENTS + ["화풍"],
+           "components": COMPONENTS + ["화풍", "개체"],
            "e_A_tail": eA, "e_B_head": eB,
            "x_m": x.tolist(), "h_m": h.tolist(), "slope": slope.tolist(), "cross_slope": cross.tolist(),
            "w_center": comps["화풍"][iy0].tolist(),
@@ -267,7 +273,7 @@ def main():
            "e_est_center": e_center,
            "waypoints": wps,
            "grid": {"y_m": y.tolist(), "step_m": a.grid, "w": np.round(comps["화풍"], 4).tolist(),
-                    "components": {k: np.round(comps[k], 4).tolist() for k in COMPONENTS}}}
+                    "components": {k: np.round(comps[k], 4).tolist() for k in COMPONENTS + ["개체"]}}}
     json.dump(res, open(out / "field.json", "w", encoding="utf-8"), ensure_ascii=False)
 
     print(f"모드 {a.mode}: Δh {a.dh} m, L {L} m, 나무 전이 고도 {h0:.1f} m (τ {a.tau}), 해안선 x = {sea_x:.0f} m "

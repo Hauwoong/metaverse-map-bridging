@@ -204,6 +204,228 @@ def shrub_parts(base, rng):
     return parts, Hs
 
 
+def round_tree_parts(base, rng, H, crown):
+    """B 해변의 둥근 나무 (12/02, B overlay): 짧은 줄기 + 촘촘한 둥근 덩어리 수관. 키 H, 수관 폭 = crown·H."""
+    parts = []
+    r0 = 0.08 + 0.02 * H
+    ht = H * rng.uniform(0.3, 0.45)
+    lean = np.radians(rng.uniform(0, 8))
+    az = rng.uniform(0, 2 * np.pi)
+    up = _unit(np.array([np.sin(lean) * np.cos(az), np.sin(lean) * np.sin(az), np.cos(lean)]))
+    p = base - np.array([0, 0, 0.3])
+    q = p + up * (ht + 0.3)
+    parts.append(_seg(p, q, r0, rng))
+    R = crown * H / 2                                # 수관 반지름 (가로)
+    Rv = (H - ht) / 2                                # 수관 반지름 (세로)
+    c = q + np.array([0, 0, Rv * 0.9])
+    parts.append(_part("ell", c, np.array([0, 0, 1.0]), _perp(np.array([0, 0, 1.0]), rng),
+                       (2 * R * 0.85, 2 * Rv * 0.85, 2 * R * 0.85)))      # 가운데 큰 덩어리 — 수관이 닫힌다
+    for _ in range(int(rng.integers(4, 8))):         # 가장자리 덩어리 — 윤곽이 울퉁불퉁
+        d = _unit(rng.normal(size=3) * np.array([1, 1, 0.6]))
+        cc = c + d * np.array([R, R, Rv]) * rng.uniform(0.45, 0.7)
+        s_ = rng.uniform(0.45, 0.7)
+        ax = _unit(np.array([0, 0, 1.0]) + rng.normal(scale=0.3, size=3))
+        parts.append(_part("ell", cc, ax, _perp(ax, rng), (2 * R * s_, 2 * Rv * s_, 2 * R * s_ * rng.uniform(0.8, 1.1))))
+    return parts
+
+
+def palm_dense_parts(base, rng, H, crown):
+    """B 해변의 야자 (12/02, B overlay): 휜 줄기 + 촘촘한 수관 — 잎자루 12~18 개, 두 겹(위로 뻗는 것·처진 것),
+    폭 0.9~1.4 m·두께 0.12 m, 길이 = crown·H. 11/30 palm_parts (7~10 개, 두께 0.06 m) 는 분할에서 가는 선 몇 개라
+    '풍차 야자' 가 됐다."""
+    parts = []
+    az = rng.uniform(0, 2 * np.pi)
+    bend = np.array([np.cos(az), np.sin(az), 0.0]) * rng.uniform(0.1, 0.3)
+    p = base - np.array([0, 0, 0.3])
+    n = 5
+    for i in range(n):
+        d = _unit(np.array([0, 0, 1.0]) + bend * (i + 1) / n)
+        q = p + d * (H + 0.3) / n
+        parts.append(_seg(p, q, 0.2 - 0.015 * i, rng))
+        p = q
+    top = p
+    parts.append(_part("ell", top, np.array([0, 0, 1.0]), _perp(np.array([0, 0, 1.0]), rng), (0.9, 0.9, 0.9)))
+    nf = int(rng.integers(12, 19))
+    for j in range(nf):
+        a_ = 2 * np.pi * j / nf + rng.uniform(-0.2, 0.2)
+        el = np.radians(rng.uniform(5, 35) if j % 2 == 0 else rng.uniform(-50, -10))   # 두 겹
+        d = _unit(np.array([np.cos(a_) * np.cos(el), np.sin(a_) * np.cos(el), np.sin(el)]))
+        Lf = crown * H * rng.uniform(0.85, 1.1)
+        side = _unit(np.cross(d, np.array([0, 0, 1.0])))
+        thin = _unit(np.cross(side, d))
+        parts.append(_part("ell", top + d * Lf * 0.5 - np.array([0, 0, 0.15 * Lf]) * max(0, -np.sin(el)),
+                           d, thin, (rng.uniform(0.9, 1.4), Lf, 0.12)))
+    return parts
+
+
+def box_parts(center_xy, z, W, D, H, sink=2.0):
+    """건물 (12/02): 길 방향(+x) 길이 W, 옆(y) 깊이 D, 높이 H 의 상자. 비탈에서 뜨지 않게 sink m 묻는다."""
+    up, fwd = np.array([0, 0, 1.0]), np.array([1.0, 0, 0])
+    Ht = H + sink
+    c = np.array([center_xy[0], center_xy[1], z - sink + Ht / 2])
+    return [_part("box", c, up, fwd, (D, Ht, W))]   # size = (축에 수직 너비 = y 깊이, 축 = 높이, fwd = x 길이)
+
+
+def _mean(r):
+    return float(np.mean(r))
+
+
+def origin_world(a, x, y, dx, Z, C, ground, ground_classes, rho, env_get, at, rng, cal=None):
+    """12/02 리뷰 문제 3 — 출처 세계 모드. 개체마다 출처 세계 o 를 '개체' 성분 w_o 하나로 한 번 뽑고
+    (A 확률 w_o), 남길지·클래스·모양·크기·문장을 모두 o 의 표(식생_클래스.json worlds.o)에서 정한다.
+
+    클래스 분포는 P(c) = w·p_A(c) + (1 − w)·p_B(c) — 세계를 먼저 뽑고 클래스를 뽑는 것과 같은 분포라
+    옛 종 섞기(혼종 시험 T3b)와 같은 몫이 나오고, 'B 모양 + A 문장' 같은 조합은 구조적으로 사라진다.
+    키를 w 로 줄이던 것(--tree-h-min)도 쓰지 않는다 — 속성을 섞는 것이라서. 전이대의 '낮은 나무' 는 B 개체가 섞여 나온다.
+    개체 수 몫 p_o(c): --oshare > 보정 json origin_share (대리세계_보정.py --origin) > 표 share > 실측 화면 몫
+      (∝ 화면 비율 / 실루엣 넓이^area_exp, 기본 area_exp 0 = 화면 몫 그대로 — 11/30–12/02 보정에서 식생은 화면 몫 ≈
+       개체 몫으로 맞았다 (T3b 보정 오차 0.04). 넓이로 나누면(1) 작은 덤불이 A 숲의 91 % 가 됐다 — 작은 개체는 가까이서만
+       보이고 큰 나무는 멀리서도 보여 '같은 거리 분포' 가정이 틀린다. 그래서 몫은 렌더 대 실측 보정이 정한다).
+    form = cover 인 클래스는 개체가 아니라 지면 피복 — 피복 확률 = w·q_A + (1 − w)·q_B, q = 실측 그룹 / (지면 + 그룹).
+    """
+    W = veg.WORLDS
+    if set(W) != {"A", "B"}:
+        raise SystemExit("식생_클래스.json worlds 는 A·B 두 세계여야 한다")
+    Wo = C.get("개체")
+    if Wo is None:
+        Wo = np.mean([C[k] for k in ("나무", "야자", "모래", "녹색")], axis=0)
+        print("  '개체' 성분이 field.json 에 없다 — 네 성분 평균(= 환경필드.py --obj-driver mean)으로 대신한다")
+    part = {"A": a.env_a, "B": a.env_b}                  # env_get 은 경로로 끝(tail/head)을 고른다
+
+    def pix(w_, kind, v):
+        c = veg.BY_KIND[kind]
+        if c.get("base"):
+            val = env_get(w_, "나무만")
+            if val is None and env_get(w_, "나무") is not None:      # 옛 summary: 나무 − 다른 식생 그룹
+                val = env_get(w_, "나무") - sum(env_get(w_, g) or 0.0 for g in veg.VEG_GROUPS if g != c["group"])
+        else:
+            val = env_get(w_, c["group"])
+        if val is None and v.get("pixel_fallback"):
+            val = env_get(w_, v["pixel_fallback"])
+        return val
+
+    def area(v):
+        s = v.get("size", {})
+        if "W" in s:
+            return _mean(s["W"]) * _mean(s["H"])
+        h_ = _mean(s.get("H", [1.0, 1.0]))
+        return h_ * h_ * _mean(s.get("crown", [1.0, 1.0]))
+
+    over = {}
+    for s_ in a.oshare:
+        k, val = s_.split("=")
+        over[k] = float(val)
+    probs, covers, info = {}, {}, {}
+    for w_ in ("A", "B"):
+        inst = {k: v for k, v in W[w_]["classes"].items() if v.get("form", "instance") == "instance"}
+        wt = {}
+        for k, v in inst.items():
+            px_ = pix(part[w_], k, v)
+            wt[k] = 0.0 if px_ is None else max(px_, 0.0) / max(area(v), 1e-6) ** float(W[w_].get("area_exp", 0.0))
+            info[f"{k}@{w_}"] = {"pixel": px_, "area_m2": area(v)}
+        tot = sum(wt.values())
+        if tot <= 0:
+            raise SystemExit(f"세계 {w_}: 실측 화면 비율이 하나도 없다 — 환경값_측정.py 를 다시 돌릴 것")
+        p_ = {k: wt[k] / tot for k in inst}
+        cal_s = ((cal or {}).get("origin_share") or {}).get(w_, {})
+        fixed = {k: over.get(f"{k}@{w_}", cal_s.get(k, inst[k].get("share"))) for k in inst}
+        fixed = {k: float(v) for k, v in fixed.items() if v is not None}
+        if fixed:
+            rest = max(0.0, 1 - sum(fixed.values()))
+            free = sum(p_[k] for k in inst if k not in fixed)
+            p_ = {k: fixed[k] if k in fixed else (p_[k] / free * rest if free > 0 else 0.0) for k in inst}
+        probs[w_] = p_
+        for k, v in W[w_]["classes"].items():
+            if v.get("form") == "cover":
+                g = pix(part[w_], k, v) or 0.0
+                gr = env_get(part[w_], "지면") or 0.0
+                covers.setdefault(k, {})[w_] = g / (g + gr) if g + gr > 0 else 0.0
+        print(f"  세계 {w_}: ρ {rho[w_]:.2f}, 개체 몫 " + ", ".join(f"{k} {p_[k]:.2f}" for k in inst)
+              + ("" if not fixed else f"  (고정 {fixed})"))
+    for k, q in covers.items():
+        print(f"  피복 {k}: A {q.get('A', 0):.2f} → B {q.get('B', 0):.2f} (실측 그룹 / (지면 + 그룹))")
+
+    # 지면 피복 — 지면 종류 지도에 ADE 색으로 (길은 덮지 않는다). 노이즈를 순위로 펴 P(u < q) = q.
+    from scipy.ndimage import zoom
+    if covers:
+        _f = importlib.util.spec_from_file_location("fld", Path(__file__).resolve().parent / "환경필드.py")
+        fld = importlib.util.module_from_spec(_f)
+        _f.loader.exec_module(fld)
+        gy, gx = ground.shape
+        Wg = np.clip(zoom(Wo, (gy / Wo.shape[0], gx / Wo.shape[1]), order=1), 0, 1)
+        XX, YY = np.meshgrid(np.linspace(x[0], x[-1], gx), np.linspace(y[0], y[-1], gy))
+        for j, (k, q) in enumerate(covers.items()):
+            ade = veg.BY_KIND[k]["ade"]
+            if ade not in ground_classes:
+                ground_classes.append(ade)
+            v = next(W[w_]["classes"][k] for w_ in ("A", "B") if k in W[w_]["classes"])
+            u = fld.value_noise_2d(XX, YY, float(v.get("cover_noise", 6.0)), 3, a.seed + 900 + j)
+            u = np.argsort(np.argsort(u.ravel())).reshape(u.shape) / u.size          # 순위 → 균등
+            P = Wg * q.get("A", 0.0) + (1 - Wg) * q.get("B", 0.0)
+            ground[(u < P) & (ground != ground_classes.index("path"))] = ground_classes.index(ade)
+
+    cand = poisson_disk(float(x[0]), float(x[-1]), float(y[0]), float(y[-1]), a.tree_r, rng)
+    trees, rects = [], []                                # rects = 건물 자리 (x0, x1, y0, y1)
+
+    def inside(px_, py_, m=0.0):
+        return any(r[0] - m <= px_ <= r[1] + m and r[2] - m <= py_ <= r[3] + m for r in rects)
+
+    for px, py in cand:
+        if abs(py) < a.path_half + 1.0 or inside(px, py, 1.0):
+            continue
+        wo, z = at(Wo, px, py), at(Z, px, py)
+        o = "A" if rng.uniform() < wo else "B"            # 출처 세계 — 한 번만
+        if rng.uniform() >= rho[o]:
+            continue
+        p_ = probs[o]
+        ks = list(p_)
+        kind = ks[int(rng.choice(len(ks), p=np.array([p_[k] for k in ks])))]
+        v = W[o]["classes"][kind]
+        s = v.get("size", {})
+        ade = veg.BY_KIND[kind]["ade"]
+        if v["shape"] == "box":
+            Wb, Db, Hb = rng.uniform(*s["W"]), rng.uniform(*s["D"]), rng.uniform(*s["H"])
+            sgn = 1.0 if py >= 0 else -1.0
+            cy = sgn * max(abs(py), a.path_half + v.get("setback", 5.0) + Db / 2)      # 길에서 띄운다
+            r = (px - Wb / 2, px + Wb / 2, cy - Db / 2, cy + Db / 2)
+            if any(not (r[1] < q[0] or q[1] < r[0] or r[3] < q[2] or q[3] < r[2]) for q in rects):
+                continue                                  # 다른 건물과 겹친다
+            if abs(cy) - Db / 2 > y[-1] or cy - Db / 2 < y[0] or cy + Db / 2 > y[-1]:
+                continue                                  # 지형 밖
+            rects.append(r)
+            trees = [t for t in trees if not (r[0] - 1 <= t["x"] <= r[1] + 1 and r[2] - 1 <= t["y"] <= r[3] + 1)]
+            parts, H = box_parts((px, cy), at(Z, px, cy), Wb, Db, Hb), Hb
+            px_, py_ = px, cy
+        else:
+            p3 = np.array([px, py, z])
+            H = rng.uniform(*s["H"]) if "H" in s else None
+            cr = rng.uniform(*s["crown"]) if "crown" in s else None
+            if v["shape"] == "broadleaf":
+                parts = broadleaf_parts(p3, H, rng)
+            elif v["shape"] == "round_tree":
+                parts = round_tree_parts(p3, rng, H, cr)
+            elif v["shape"] == "palm_dense":
+                parts = palm_dense_parts(p3, rng, H, cr)
+            elif v["shape"] == "palm":
+                parts, H = palm_parts(p3, rng)
+            elif v["shape"] == "shrub":
+                parts, H = shrub_parts(p3, rng)
+            else:
+                raise SystemExit(f"모양 생성기 '{v['shape']}' 가 없다 ({kind}@{o})")
+            px_, py_ = px, py
+        trees.append({"x": float(px_), "y": float(py_), "z": float(at(Z, px_, py_)), "w": float(wo), "height": float(H),
+                      "kind": kind, "world": o, "seg": ade, "kind_seg": veg.variant_name(ade, o), "parts": parts})
+
+    texts = {veg.variant_name(veg.BY_KIND[k]["ade"], w_): v["text"]
+             for w_ in ("A", "B") for k, v in W[w_]["classes"].items() if v.get("form", "instance") == "instance"}
+    for k, q in covers.items():                          # 피복은 ADE 이름 하나 — 몫이 큰 세계의 문장
+        w_ = max(q, key=q.get)
+        texts[veg.BY_KIND[k]["ade"]] = W[w_]["classes"][k]["text"]
+    meta = {"mode": "origin", "probs": probs, "covers": covers, "pixel_area": info, "buildings": len(rects),
+            "obj_driver": "field.json 개체" if "개체" in C else "네 성분 평균 (대신)"}
+    return trees, cand, texts, meta
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--field", required=True)
@@ -237,6 +459,12 @@ def main():
     ap.add_argument("--shrub-a", type=float, default=None, help="= --share shrub=A,- : σ = 덤불/(나무−야자)")
     ap.add_argument("--shrub-b", type=float, default=None, help="= --share shrub=-,B. 실측도 없으면 A 0, B 1")
     ap.add_argument("--kind-seg", action="store_true", help="생성 조건 분할을 종별 ADE 색으로 (식생_클래스.json 의 ade, T2)")
+    ap.add_argument("--origin", action="store_true",
+                    help="12/02 출처 세계 모드: 개체마다 출처 세계를 '개체' 성분으로 한 번 뽑고 모든 속성을 그 세계 표에서 "
+                         "(식생_클래스.json worlds). 건물·지면 피복 포함, 분할은 종별 ADE 색, 종 분할은 '<ade>@<세계>'. "
+                         "--kinds·--share·--kind-seg·--tree-h-min 은 쓰지 않는다")
+    ap.add_argument("--oshare", action="append", default=[], metavar="KIND@W=P",
+                    help="출처 세계 모드: 세계 W 개체 중 KIND 확률을 P 로 고정 (예: building@B=0.1)")
     a = ap.parse_args()
 
     from scipy.ndimage import zoom
@@ -291,91 +519,103 @@ def main():
     print(f"세계 매개변수: 나무 남길 확률 ρ_A {rho_A:.2f} → ρ_B {rho_B:.2f}"
           + (f"  [보정값 {a.calib}]" if a.calib else "  [보정 안 함]"))
 
-    # 식생 클래스 (식생_클래스.json) — 켠 것과 끝마다 몫 s
-    enabled = {k for k in a.kinds.split(",") if k} | ({"shrub"} if a.shrub else set())
-    if enabled - set(veg.KIND_TO_ADE):
-        raise SystemExit(f"식생_클래스.json 에 없는 종: {sorted(enabled - set(veg.KIND_TO_ADE))}")
-    over = {}
-    for s in a.share:
-        k, v = s.split("=")
-        over[k] = [None if t.strip() in ("", "-") else float(t) for t in v.split(",")]
-    if a.shrub_a is not None or a.shrub_b is not None:
-        o = over.setdefault("shrub", [None, None])
-        o[0] = a.shrub_a if a.shrub_a is not None else o[0]
-        o[1] = a.shrub_b if a.shrub_b is not None else o[1]
-    env_path = {"A": a.env_a, "B": a.env_b}
-    share, taken = {}, {"A": 0.0, "B": 0.0}                         # taken = 앞 (켠) 클래스가 가져간 몫
-    for c in veg.subs(set(veg.KIND_TO_ADE)):                        # 꺼진 것도 meta 에 적으려고 다 계산한다
-        r = {}
-        for i, side in enumerate("AB"):
-            if over.get(c["kind"], [None, None])[i] is not None:
-                v, src = over[c["kind"]][i], "명령행"
-            elif cal.get(f"{c['kind']}_{side}") is not None:
-                v, src = float(cal[f"{c['kind']}_{side}"]), "보정값"
-            elif env_get(env_path[side], c["ratio"]) is not None:
-                v, src = float(np.clip(env_get(env_path[side], c["ratio"]) / max(1 - taken[side], 1e-6), 0, 1)), "실측"
-            else:
-                fb = c["fallback"]
-                v, src = (None, "없음") if fb == "quadratic" else (float(fb[i]), "기본값")
-            r[side], r[f"src_{side}"] = v, src
-        r["rule"] = "linear" if r["A"] is not None and r["B"] is not None else "quadratic"   # quadratic = (1 − w)²
-        r["on"] = c in veg.subs(enabled)
-        share[c["kind"]] = r
-        if r["on"]:
-            for side in "AB":
-                taken[side] += r[side] or 0.0
-        print(f"  {c['group']}({c['kind']} → {c['ade']}, {c['stream']}): "
-              + (f"s_A {r['A']:.2f} [{r['src_A']}] → s_B {r['B']:.2f} [{r['src_B']}]" if r["rule"] == "linear"
-                 else f"(1 − w_{c['driver']})² (실측 {c['ratio']} 없음)")
-              + f", 구동 = w_{c['driver']}" + ("" if r["on"] else "  — 꺼짐"))
+    texts, origin_meta = None, None
+    if a.origin:
+        # 12/02 리뷰 문제 3 — 출처 세계 모드 (origin_world 머리말)
+        def at(G, px, py):
+            ix = int(np.clip(np.round((px - x[0]) / dx), 0, len(x) - 1))
+            iy = int(np.clip(np.round((py - y[0]) / dx), 0, len(y) - 1))
+            return float(G[iy, ix])
+        enabled, share = set(), {}
+        trees, cand, texts, origin_meta = origin_world(a, x, y, dx, Z, C, ground, GROUND_CLASSES,
+                                                       {"A": rho_A, "B": rho_B}, env_get, at,
+                                                       np.random.default_rng(a.seed), cal)
+    else:
+        # 식생 클래스 (식생_클래스.json) — 켠 것과 끝마다 몫 s
+        enabled = {k for k in a.kinds.split(",") if k} | ({"shrub"} if a.shrub else set())
+        if enabled - set(veg.KIND_TO_ADE):
+            raise SystemExit(f"식생_클래스.json 에 없는 종: {sorted(enabled - set(veg.KIND_TO_ADE))}")
+        over = {}
+        for s in a.share:
+            k, v = s.split("=")
+            over[k] = [None if t.strip() in ("", "-") else float(t) for t in v.split(",")]
+        if a.shrub_a is not None or a.shrub_b is not None:
+            o = over.setdefault("shrub", [None, None])
+            o[0] = a.shrub_a if a.shrub_a is not None else o[0]
+            o[1] = a.shrub_b if a.shrub_b is not None else o[1]
+        env_path = {"A": a.env_a, "B": a.env_b}
+        share, taken = {}, {"A": 0.0, "B": 0.0}                         # taken = 앞 (켠) 클래스가 가져간 몫
+        for c in veg.subs(set(veg.KIND_TO_ADE)):                        # 꺼진 것도 meta 에 적으려고 다 계산한다
+            r = {}
+            for i, side in enumerate("AB"):
+                if over.get(c["kind"], [None, None])[i] is not None:
+                    v, src = over[c["kind"]][i], "명령행"
+                elif cal.get(f"{c['kind']}_{side}") is not None:
+                    v, src = float(cal[f"{c['kind']}_{side}"]), "보정값"
+                elif env_get(env_path[side], c["ratio"]) is not None:
+                    v, src = float(np.clip(env_get(env_path[side], c["ratio"]) / max(1 - taken[side], 1e-6), 0, 1)), "실측"
+                else:
+                    fb = c["fallback"]
+                    v, src = (None, "없음") if fb == "quadratic" else (float(fb[i]), "기본값")
+                r[side], r[f"src_{side}"] = v, src
+            r["rule"] = "linear" if r["A"] is not None and r["B"] is not None else "quadratic"   # quadratic = (1 − w)²
+            r["on"] = c in veg.subs(enabled)
+            share[c["kind"]] = r
+            if r["on"]:
+                for side in "AB":
+                    taken[side] += r[side] or 0.0
+            print(f"  {c['group']}({c['kind']} → {c['ade']}, {c['stream']}): "
+                  + (f"s_A {r['A']:.2f} [{r['src_A']}] → s_B {r['B']:.2f} [{r['src_B']}]" if r["rule"] == "linear"
+                     else f"(1 − w_{c['driver']})² (실측 {c['ratio']} 없음)")
+                  + f", 구동 = w_{c['driver']}" + ("" if r["on"] else "  — 꺼짐"))
 
-    def shape(name, p, r, scale):
-        if name == "broadleaf":
-            H = a.tree_h * scale * r.uniform(0.8, 1.2)
-            return broadleaf_parts(p, H, r), H
-        return {"palm": palm_parts, "shrub": shrub_parts}[name](p, r)
-    for c in veg.CLASSES:
-        if c["shape"] not in ("broadleaf", "palm", "shrub"):
-            raise SystemExit(f"모양 생성기 '{c['shape']}' 가 없다 ({c['kind']}) — 대리세계_사양.py 에 *_parts 를 더할 것")
-    MAIN = [c for c in veg.subs(enabled) if c["stream"] == "main"]
-    SEP = [c for c in veg.subs(enabled) if c["stream"] == "kind"]
+        def shape(name, p, r, scale):
+            if name == "broadleaf":
+                H = a.tree_h * scale * r.uniform(0.8, 1.2)
+                return broadleaf_parts(p, H, r), H
+            return {"palm": palm_parts, "shrub": shrub_parts}[name](p, r)
+        for c in veg.LEGACY:
+            if c["shape"] not in ("broadleaf", "palm", "shrub"):
+                raise SystemExit(f"모양 생성기 '{c['shape']}' 가 없다 ({c['kind']}) — 대리세계_사양.py 에 *_parts 를 더할 것")
+        MAIN = [c for c in veg.subs(enabled) if c["stream"] == "main"]
+        SEP = [c for c in veg.subs(enabled) if c["stream"] == "kind"]
 
-    def prob(c, px, py):
-        w, r = at(C[c["driver"]], px, py), share[c["kind"]]
-        return (1 - w) ** 2 if r["rule"] == "quadratic" else w * r["A"] + (1 - w) * r["B"]
+        def prob(c, px, py):
+            w, r = at(C[c["driver"]], px, py), share[c["kind"]]
+            return (1 - w) ** 2 if r["rule"] == "quadratic" else w * r["A"] + (1 - w) * r["B"]
 
-    def at(G, px, py):
-        ix = int(np.clip(np.round((px - x[0]) / dx), 0, len(x) - 1))
-        iy = int(np.clip(np.round((py - y[0]) / dx), 0, len(y) - 1))
-        return float(G[iy, ix])
+        def at(G, px, py):
+            ix = int(np.clip(np.round((px - x[0]) / dx), 0, len(x) - 1))
+            iy = int(np.clip(np.round((py - y[0]) / dx), 0, len(y) - 1))
+            return float(G[iy, ix])
 
-    rng_kind = np.random.default_rng([a.seed, 1])                   # stream "kind" 결정·모양 — 주 난수열을 건드리지 않는다
+        rng_kind = np.random.default_rng([a.seed, 1])                   # stream "kind" 결정·모양 — 주 난수열을 건드리지 않는다
 
-    rng = np.random.default_rng(a.seed)
-    cand = poisson_disk(float(x[0]), float(x[-1]), float(y[0]), float(y[-1]), a.tree_r, rng)
-    trees = []
-    for px, py in cand:
-        if abs(py) < a.path_half + 1.0:
-            continue
-        wt, z = at(C["나무"], px, py), at(Z, px, py)
-        # 남길 확률 ρ = w_나무·ρ_A + (1−w_나무)·ρ_B (세계 매개변수를 섞는다 — 화면 비율이 아니라).
-        # 🔴 ρ_B 를 0 으로 두면 B 쪽에 나무가 0 이 된다 — 실제 B(해변)에는 야자수·덤불이 있어 나무 0.08.
-        if rng.uniform() >= wt * rho_A + (1 - wt) * rho_B:
-            continue
-        scale = a.tree_h_min + (1 - a.tree_h_min) * wt
-        p3 = np.array([px, py, z])
-        pick = next((c for c in MAIN if rng.uniform() < prob(c, px, py)), None)   # stream main: 주 난수열, base 모양 전에
-        if pick is not None:
-            parts, H = shape(pick["shape"], p3, rng, scale)
-        else:
-            parts, H = shape(veg.BASE["shape"], p3, rng, scale)    # stream kind 로 바뀌어도 주 난수열은 똑같이 쓴다
-            pick = next((c for c in SEP if rng_kind.uniform() < prob(c, px, py)), None)
+        rng = np.random.default_rng(a.seed)
+        cand = poisson_disk(float(x[0]), float(x[-1]), float(y[0]), float(y[-1]), a.tree_r, rng)
+        trees = []
+        for px, py in cand:
+            if abs(py) < a.path_half + 1.0:
+                continue
+            wt, z = at(C["나무"], px, py), at(Z, px, py)
+            # 남길 확률 ρ = w_나무·ρ_A + (1−w_나무)·ρ_B (세계 매개변수를 섞는다 — 화면 비율이 아니라).
+            # 🔴 ρ_B 를 0 으로 두면 B 쪽에 나무가 0 이 된다 — 실제 B(해변)에는 야자수·덤불이 있어 나무 0.08.
+            if rng.uniform() >= wt * rho_A + (1 - wt) * rho_B:
+                continue
+            scale = a.tree_h_min + (1 - a.tree_h_min) * wt
+            p3 = np.array([px, py, z])
+            pick = next((c for c in MAIN if rng.uniform() < prob(c, px, py)), None)   # stream main: 주 난수열, base 모양 전에
             if pick is not None:
-                parts, H = shape(pick["shape"], p3, rng_kind, scale)
-        kind = (pick or veg.BASE)["kind"]
-        ks = veg.KIND_TO_ADE[kind]
-        trees.append({"x": float(px), "y": float(py), "z": z, "w": wt, "height": float(H), "kind": kind,
-                      "seg": ks if a.kind_seg else veg.BASE["ade"], "kind_seg": ks, "parts": parts})
+                parts, H = shape(pick["shape"], p3, rng, scale)
+            else:
+                parts, H = shape(veg.BASE["shape"], p3, rng, scale)    # stream kind 로 바뀌어도 주 난수열은 똑같이 쓴다
+                pick = next((c for c in SEP if rng_kind.uniform() < prob(c, px, py)), None)
+                if pick is not None:
+                    parts, H = shape(pick["shape"], p3, rng_kind, scale)
+            kind = (pick or veg.BASE)["kind"]
+            ks = veg.KIND_TO_ADE[kind]
+            trees.append({"x": float(px), "y": float(py), "z": z, "w": wt, "height": float(H), "kind": kind,
+                          "seg": ks if a.kind_seg else veg.BASE["ade"], "kind_seg": ks, "parts": parts})
 
     # 보정 카메라 — 실측 e 를 잰 경계 구간 안에서, 실제 촬영의 화각·고개 각도로
     calib = []
@@ -447,20 +687,30 @@ def main():
         "calib": calib,
         "calib_only": 1 if a.calib_only else 0,
         "intrinsics": {"width": 1024, "height": 576, "vfov_deg": 50.0},
-        "palette": [{"name": n, "r": c[0], "g": c[1], "b": c[2]} for n, c in ADE.items()],
+        "palette": [{"name": n, "r": c[0], "g": c[1], "b": c[2]}
+                    for n, c in {**ADE, **(veg.variant_palette() if a.origin else {})}.items()],
     }
+    if texts is not None:
+        spec["object_texts"] = texts                     # 키프레임_연쇄.py 의 개체별 마스크 텍스트 (종 분할 이름 → 문장)
     json.dump(spec, open(out, "w", encoding="utf-8"), indent=1)
     json.dump({"source": {"field": str(a.field), "ground_a": str(a.ground_a), "ground_b": str(a.ground_b),
                           "field_params": F["params"]},
                "cross_slope_A": cA, "cross_slope_B": cB,
                "world_params": {"rho_A": rho_A, "rho_B": rho_B, "kinds": sorted(enabled), "kind_seg": a.kind_seg,
                                 "calib": a.calib, "classes": str(veg.TABLE.name),
-                                **{f"{k}_{f}": r[f] for k, r in share.items() for f in ("A", "B", "rule", "on")}},
+                                **{f"{k}_{f}": r[f] for k, r in share.items() for f in ("A", "B", "rule", "on")},
+                                **({"origin": origin_meta} if origin_meta else {})},
                "cameras": cams}, open(str(out).replace(".json", "_meta.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
     nA = sum(t["w"] > 0.5 for t in trees)
     print(f"지형 {len(x)}×{len(y)} 칸 ({x[-1] - x[0]:.0f} m × {y[-1] - y[0]:.0f} m, 지면 지도 {ground.shape[1]}×{ground.shape[0]}), 높이 {Z.min():.1f}~{Z.max():.1f} m, "
           f"가로 경사 {np.degrees(np.arctan(cA)):+.1f}° → {np.degrees(np.arctan(cB)):+.1f}°")
+    if a.origin:
+        cnt = {}
+        for t in trees:
+            cnt[t["kind_seg"]] = cnt.get(t["kind_seg"], 0) + 1
+        print("출처 세계 개체: " + ", ".join(f"{k} {v}" for k, v in sorted(cnt.items()))
+              + f", 지면 피복 {', '.join(c for c in GROUND_CLASSES[3:]) or '없음'}")
     print(f"나무 {len(trees)}그루 (" + "".join(f"{c['group']} {sum(t['kind'] == c['kind'] for t in trees)}, " for c in veg.subs(set(veg.KIND_TO_ADE)))
           + f"부품 {sum(len(t['parts']) for t in trees)}, w>0.5 쪽 {nA}, 후보 {len(cand)}), "
           f"카메라 {len(cams)}대 + 중간 {len(subs)}대 + 좌우 {len(sides)}대 + 보정 {len(calib)}대" + (" — 보정 카메라만 렌더" if a.calib_only else ""))

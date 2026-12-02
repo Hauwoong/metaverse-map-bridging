@@ -137,8 +137,9 @@ public static class ProxyWorldBuilder
             var mat = treeMats[key].mat;
             foreach (var p in tr.parts)
             {
-                // 원기둥 기본: 지름 1, 높이 2 / 구 기본: 지름 1
-                var go = GameObject.CreatePrimitive(p.kind == "cyl" ? PrimitiveType.Cylinder : PrimitiveType.Sphere);
+                // 원기둥 기본: 지름 1, 높이 2 / 구 기본: 지름 1 / 상자(12/02 건물) 기본: 한 변 1
+                var prim = p.kind == "cyl" ? PrimitiveType.Cylinder : p.kind == "box" ? PrimitiveType.Cube : PrimitiveType.Sphere;
+                var go = GameObject.CreatePrimitive(prim);
                 UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
                 go.transform.SetParent(root, false);
                 go.transform.position = ToUnity(p.cx, p.cy, p.cz);

@@ -25,6 +25,21 @@
     optional true 면 대리세계_사양.py --kinds 로 켤 때만 짓는다
     fallback 실측도 보정값도 없을 때: [A, B] 고정값, 또는 "quadratic" = (1 − w)² (11/30 이전 야자 규칙)
 
+🔴 12/02 리뷰 문제 3 — 출처 세계 모드 (대리세계_사양.py --origin)
+  같은 라벨도 환경마다 모습이 다르다 (B 의 tree = 둥근 수관의 낮은 나무, B 의 plant = 사구 띠, B 기타 = 건물).
+  개체마다 출처 세계를 '개체' 성분 하나로 한 번 뽑고, 클래스·모양·크기·문장을 모두 그 세계 표('worlds')에서.
+  표의 칸 (classes) 에 더해:
+    category     "vegetation" (e 의 '나무' 에 들어간다) / "structure" (건물 — e 의 '기타' 에 들어간다)
+    origin_only  true 면 출처 세계 모드에서만 쓴다 (옛 모드의 subs()·몫 계산에서 빠진다)
+  worlds.<W>.classes.<kind>:
+    form         "instance" (개체로 짓는다) / "cover" (지면 피복 층 — 지면 종류 지도에 ADE 색으로)
+    shape, size  모양 생성기와 크기 범위 (H 키, crown 수관 폭/키 비, 건물은 W·D·H) — size_src 에 출처
+    text         그 세계 개체의 문장 (개체별 마스크 텍스트)
+    share        (선택) 개체 중 이 클래스 확률 고정. 없으면 실측 화면 비율 / 기대 실루엣 넓이 로 개체 수 몫을 낸다
+    pixel_fallback (선택) 실측 그룹이 없을 때 쓸 summary 키 (예: 건물 → 기타)
+    setback      (건물) 길 가장자리에서 띄울 거리 m
+  종 분할(_kind.png)은 출처까지 가른다: 이름 '<ade>@<W>' 마다 고유 색 (variant_rgb) — 생성 조건 분할(_seg.png)은 ADE 색 그대로.
+
 몫 s (끝마다): 명령행 > 보정 json 의 <kind>_A/_B > 실측 ratio 를 '앞 클래스가 가져가고 남은 나무' 안의 몫으로
   (s = ratio / (1 − 앞 클래스들 s 합)) > fallback. 표의 순서가 정하는 순서다.
 
@@ -49,7 +64,7 @@ def load(path=TABLE):
         if len(set(vals)) != len(vals):
             raise ValueError(f"{path}: {key} 가 겹친다 {vals}")
     for c in cls:
-        if not c.get("base"):
+        if not c.get("base") and not c.get("origin_only"):
             miss = [k for k in _SUB_KEYS if k not in c]
             if miss:
                 raise ValueError(f"{path}: {c['kind']} 에 {miss} 가 없다")
@@ -59,6 +74,7 @@ def load(path=TABLE):
 
 
 CLASSES = load()
+WORLDS = json.load(open(TABLE, encoding="utf-8")).get("worlds", {})
 BASE = next(c for c in CLASSES if c.get("base"))
 ADE_NAMES = [c["ade"] for c in CLASSES]                                 # 표 순서 (base 먼저)
 KIND_TO_ADE = {c["kind"]: c["ade"] for c in CLASSES}
@@ -71,4 +87,43 @@ GROUP_OVERLAY = {c["group"]: tuple(c["overlay"]) for c in CLASSES}
 
 def subs(enabled=()):
     """base 가 아닌 클래스 중 켜진 것 (optional 이 아니거나 enabled 에 있는 것), 표 순서."""
-    return [c for c in CLASSES if not c.get("base") and (not c["optional"] or c["kind"] in enabled)]
+    return [c for c in CLASSES if not c.get("base") and not c.get("origin_only")
+            and (not c["optional"] or c["kind"] in enabled)]
+
+
+# ── 12/02 출처 세계 모드 ──
+BY_KIND = {c["kind"]: c for c in CLASSES}
+VEG_ADE = [c["ade"] for c in CLASSES if c.get("category", "vegetation") == "vegetation"]   # e '나무' 에 드는 ADE
+VEG_GROUPS = [c["group"] for c in CLASSES if c.get("category", "vegetation") == "vegetation"]
+STRUCT_GROUPS = [c["group"] for c in CLASSES if c.get("category") == "structure"]          # e '기타' 에 드는 그룹
+LEGACY = [c for c in CLASSES if not c.get("origin_only")]
+
+
+def variant_name(ade, world):
+    return f"{ade}@{world}"
+
+
+def ade_of(name):
+    """'tree@B' → 'tree', 'tree' → 'tree'."""
+    return name.split("@", 1)[0]
+
+
+def variant_rgb(ade, world):
+    """출처 갈린 종 분할 색 — ADE 색에서 세계마다 정해진 만큼 옮긴다 (채점·마스크 전용, ControlNet 에는 안 들어간다)."""
+    j = sorted(WORLDS).index(world) + 1
+    r, g, b = BY_KIND[next(k for k, c in BY_KIND.items() if c["ade"] == ade)]["rgb"]
+    return [(r + 97 * j) % 256, (g + 53 * j) % 256, (b + 151 * j) % 256]
+
+
+def variant_palette():
+    """{'<ade>@<W>': rgb} — 모든 세계의 instance 클래스. ADE 색·서로와 겹치지 않는지 확인한다."""
+    pal = {}
+    for w, W in sorted(WORLDS.items()):
+        for kind, v in W["classes"].items():
+            if v.get("form", "instance") == "instance":
+                ade = BY_KIND[kind]["ade"]
+                pal[variant_name(ade, w)] = variant_rgb(ade, w)
+    used = [tuple(c["rgb"]) for c in CLASSES] + [tuple(v) for v in pal.values()]
+    if len(set(used)) != len(used):
+        raise ValueError("variant_rgb 색이 겹친다 — 옮김 상수를 바꿀 것")
+    return pal

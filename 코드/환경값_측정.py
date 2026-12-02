@@ -76,7 +76,8 @@ SCORE_MODEL = "nvidia/segformer-b5-finetuned-ade-640-640"
 _v = importlib.util.spec_from_file_location("veg", Path(__file__).resolve().parent / "식생_클래스.py")
 veg = importlib.util.module_from_spec(_v)
 _v.loader.exec_module(veg)
-VEG = [c["group"] for c in veg.CLASSES]
+VEG = list(veg.VEG_GROUPS)                                         # e '나무' = 식생 그룹 합
+STRUCT = list(veg.STRUCT_GROUPS)                                    # 12/02: 건물 — 기타에서 떼어 센다, e '기타' 에는 그대로 들어간다
 VEG_RATIOS = [(c["group"], c["ratio"]) for c in veg.subs(set(veg.KIND_TO_ADE))]
 GROUPS = {
     **veg.GROUP_WORDS,
@@ -235,7 +236,7 @@ def main():
         for g, rk in VEG_RATIOS:                                    # 야자비율·덤불비율 … = 그룹 / 나무
             row[rk] = row[g] / tot if tot > 1e-3 else float("nan")
         row["지면"] = row["흙바위"] + row["모래"] + row["풀"] + row["길"]
-        row["기타"] = row["기타"] + row["사람"]
+        row["기타"] = row["기타"] + row["사람"] + sum(row[g] for g in STRUCT)   # e 는 그대로 (건물은 기타 안)
         row["모래비율"] = row["모래"] / row["지면"] if row["지면"] > 1e-3 else float("nan")
         row["길비율"] = row["길"] / row["지면"] if row["지면"] > 1e-3 else float("nan")
         ground = np.isin(lab, [ix["흙바위"], ix["모래"], ix["풀"]])   # 녹색도는 길을 뺀 맨땅만

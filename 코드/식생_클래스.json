@@ -1,46 +1,215 @@
 {
- "설명": "식생 클래스 표 — 측정(환경값_측정) → 대리 세계(대리세계_사양) → 생성 조건(키프레임_생성·연쇄) → 채점(종_일치율) 이 같이 쓰는 한 라벨 공간. 규칙은 식생_클래스.py 머리말.",
+ "설명": "식생 클래스 표 — 측정(환경값_측정) → 대리 세계(대리세계_사양) → 생성 조건(키프레임_생성·연쇄) → 채점(종_일치율) 이 같이 쓰는 한 라벨 공간. 규칙은 식생_클래스.py 머리말. 12/02 리뷰 문제 3: 'worlds' = 출처 세계 모드(대리세계_사양.py --origin)의 (세계 × 클래스) 표.",
  "classes": [
   {
    "kind": "broadleaf",
    "base": true,
    "ade": "tree",
-   "rgb": [4, 200, 3],
-   "ade_words": ["tree"],
+   "rgb": [
+    4,
+    200,
+    3
+   ],
+   "ade_words": [
+    "tree"
+   ],
    "group": "나무",
-   "overlay": [34, 139, 34],
+   "overlay": [
+    34,
+    139,
+    34
+   ],
    "shape": "broadleaf",
-   "text": "a tall cypress or eucalyptus tree with a thick trunk and dark green foliage"
+   "text": "a tall cypress or eucalyptus tree with a thick trunk and dark green foliage",
+   "category": "vegetation"
   },
   {
    "kind": "palm",
    "ade": "palm",
-   "rgb": [0, 82, 255],
-   "ade_words": ["palm", "palm tree"],
+   "rgb": [
+    0,
+    82,
+    255
+   ],
+   "ade_words": [
+    "palm",
+    "palm tree"
+   ],
    "group": "야자",
-   "overlay": [0, 200, 120],
+   "overlay": [
+    0,
+    200,
+    120
+   ],
    "shape": "palm",
-   "text": "a palm tree with a thin curved trunk and a crown of long fronds",
+   "text": "a palm tree with a slightly curved trunk and a dense crown of long fronds",
    "ratio": "야자비율",
    "driver": "야자",
    "stream": "main",
    "optional": false,
-   "fallback": "quadratic"
+   "fallback": "quadratic",
+   "category": "vegetation"
   },
   {
    "kind": "shrub",
    "ade": "plant",
-   "rgb": [204, 255, 4],
-   "ade_words": ["plant", "flora", "plant life"],
+   "rgb": [
+    204,
+    255,
+    4
+   ],
+   "ade_words": [
+    "plant",
+    "flora",
+    "plant life"
+   ],
    "group": "덤불",
-   "overlay": [180, 230, 40],
+   "overlay": [
+    180,
+    230,
+    40
+   ],
    "shape": "shrub",
    "text": "a low round green shrub, a bush close to the ground",
    "ratio": "덤불비율",
    "driver": "야자",
    "stream": "kind",
    "optional": true,
-   "fallback": [0.0, 1.0]
+   "fallback": [
+    0.0,
+    1.0
+   ],
+   "category": "vegetation"
+  },
+  {
+   "kind": "building",
+   "category": "structure",
+   "origin_only": true,
+   "ade": "building",
+   "rgb": [
+    180,
+    120,
+    120
+   ],
+   "ade_words": [
+    "building",
+    "edifice",
+    "house",
+    "skyscraper"
+   ],
+   "group": "건물",
+   "overlay": [
+    200,
+    120,
+    200
+   ],
+   "shape": "box",
+   "text": "a white multi-storey beachfront apartment building"
   }
- ]
+ ],
+ "worlds": {
+  "A": {
+   "설명": "A 출구 (해안 숲 비탈) — 실측 끝 = summary 'tail'",
+   "classes": {
+    "broadleaf": {
+     "form": "instance",
+     "shape": "broadleaf",
+     "size": {
+      "H": [
+       8.0,
+       12.0
+      ],
+      "crown": [
+       0.5,
+       0.7
+      ]
+     },
+     "size_src": "눈대중 (11/30 tree_h 10 m ±20 %) — 실측 대기",
+     "text": "a tall stone pine or eucalyptus tree with a long bare trunk and a high dark green canopy"
+    },
+    "shrub": {
+     "form": "instance",
+     "shape": "shrub",
+     "size": {
+      "H": [
+       0.6,
+       1.6
+      ],
+      "crown": [
+       1.2,
+       2.0
+      ]
+     },
+     "size_src": "눈대중 — 실측 대기",
+     "text": "a low round green shrub, a bush close to the ground"
+    }
+   }
+  },
+  "B": {
+   "설명": "B 입구 (해변) — 실측 끝 = summary 'head'. B 실사 overlay(frame_00001·00065)를 보고 정함",
+   "classes": {
+    "broadleaf": {
+     "form": "instance",
+     "shape": "round_tree",
+     "size": {
+      "H": [
+       3.0,
+       5.0
+      ],
+      "crown": [
+       0.9,
+       1.1
+      ]
+     },
+     "size_src": "눈대중 (B overlay: 건물 앞 둥근 나무) — 실측 대기",
+     "text": "a short tree with a short trunk and a dense round canopy of broad leaves"
+    },
+    "palm": {
+     "form": "instance",
+     "shape": "palm_dense",
+     "size": {
+      "H": [
+       5.0,
+       9.0
+      ],
+      "crown": [
+       0.35,
+       0.5
+      ]
+     },
+     "size_src": "눈대중 (B overlay) — 실측 대기",
+     "text": "a palm tree with a slightly curved trunk and a dense crown of long fronds"
+    },
+    "shrub": {
+     "form": "cover",
+     "cover_noise": 6.0,
+     "text": "low dune vegetation, sea oats and beach grass covering the ground"
+    },
+    "building": {
+     "form": "instance",
+     "shape": "box",
+     "size": {
+      "W": [
+       15.0,
+       35.0
+      ],
+      "D": [
+       10.0,
+       20.0
+      ],
+      "H": [
+       10.0,
+       25.0
+      ]
+     },
+     "setback": 5.0,
+     "pixel_fallback": "기타",
+     "size_src": "눈대중 (B overlay: 7~9 층 건물) — 실측 대기",
+     "text": "a white multi-storey beachfront apartment building with balconies",
+     "share": 0.15,
+     "share_src": "시작값 (눈대중) — 대리세계_보정.py --origin 이 렌더 대 실측으로 고친다"
+    }
+   }
+  }
+ }
 }

@@ -167,25 +167,37 @@ def splat_forward(da, Ca, Cb, f, W, H, fill=5):
     return db
 
 
-def kind_masks(rd, n, pal, inp, tag, dilate=3):
+def kind_masks(rd, n, pal, inp, tag, dilate=3, names=None):
     """T3: 종 분할 <n>_kind.png 에서 식생 클래스(식생_클래스.json 의 ade)마다 마스크 그림을 만들어 ComfyUI input 에 둔다.
-    면적 0.2 % 미만 클래스는 건너뛴다. 반환 = {클래스: input 안 이름}."""
+    면적 0.2 % 미만 클래스는 건너뛴다. 반환 = {클래스: input 안 이름}.
+    names: 12/02 출처 세계 모드 — 사양 object_texts 의 이름 ('tree@A', 'tree@B', 'plant' 피복 …)."""
     kp = rd / f"{n}_kind.png"
     if not kp.exists():
         raise SystemExit(f"{kp} 가 없다 — 12/01 빌더로 다시 렌더해야 _kind.png 가 나온다")
     seg = np.asarray(Image.open(kp).convert("RGB")).astype(np.int16)
     res = {}
-    for k in kfgen.veg.ADE_NAMES:
+    for k in (names or kfgen.veg.ADE_NAMES):
         if k not in pal:
             continue
         m = np.abs(seg - np.array(pal[k])).sum(-1) == 0
         if m.mean() < 0.002:
             continue
         m = ndimage.binary_dilation(m, iterations=dilate)
-        name = f"chain_{tag}_{n}_kind_{k}.png"
+        name = f"chain_{tag}_{n}_kind_{k.replace('@', '_')}.png"
         Image.fromarray((m * 255).astype(np.uint8)).convert("RGB").save(inp / name)
         res[k] = f"v3kf/{name}"
     return res
+
+
+def neg_for_world(wf, spec):
+    """12/02: 출처 세계 모드에 건물이 있으면 전역 부정 프롬프트에서 building·house 를 뺀다 (건물 마스크 문장과 싸우지 않게)."""
+    texts = spec.get("object_texts") or {}
+    if any(kfgen.veg.ade_of(k) in kfgen.NEG_STRUCT for k in texts):
+        t = wf["neg"]["inputs"]["text"]
+        for w in kfgen.NEG_STRUCT:
+            t = t.replace(f", {w}", "").replace(f"{w}, ", "")
+        wf["neg"]["inputs"]["text"] = t
+    return wf
 
 
 def main():
@@ -333,7 +345,9 @@ def main():
         wf = kfgen.workflow(g, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", cb["w_mean"], f"v3kf_{a.tag}_{n}",
                             g.seed + i * a.seed_step)
         if a.kind_text:
-            kfgen.add_kind_text(wf, kind_masks(rd, n, pal, inp, a.tag), a.kind_text_strength)
+            kfgen.add_kind_text(wf, kind_masks(rd, n, pal, inp, a.tag, names=spec.get("object_texts")),
+                                a.kind_text_strength, spec.get("object_texts"))
+        neg_for_world(wf, spec)
         wf |= {
             "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_warp.png"}},
             "imgM": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_mask.png"}},
@@ -471,7 +485,9 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
         wf = kfgen.workflow(g, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", b["w_mean"], f"v3kf_{a.tag}_{n}",
                             g.seed + 5000 + order[n] * a.seed_step)
         if a.kind_text:
-            kfgen.add_kind_text(wf, kind_masks(rd, n, pal, inp, a.tag), a.kind_text_strength)
+            kfgen.add_kind_text(wf, kind_masks(rd, n, pal, inp, a.tag, names=spec.get("object_texts")),
+                                a.kind_text_strength, spec.get("object_texts"))
+        neg_for_world(wf, spec)
         wf |= {
             "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_warp.png"}},
             "imgM": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_mask.png"}},
