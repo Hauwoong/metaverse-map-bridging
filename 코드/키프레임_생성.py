@@ -40,7 +40,8 @@ _v = importlib.util.spec_from_file_location("veg", Path(__file__).resolve().pare
 veg = importlib.util.module_from_spec(_v)
 _v.loader.exec_module(veg)
 KIND_TEXT = dict(veg.ADE_TEXT)
-NEG = "people, person, text, watermark, cartoon, painting, illustration, blurry, snow, building, house, fence, wind turbine"
+NEG = "people, person, text, watermark, cartoon, painting, illustration, blurry, snow, building, house, fence, wind turbine, mushroom, bonsai, flower pot"
+# 12/03: mushroom·bonsai·flower pot 추가 (origin_try 의 가까운 B 둥근 나무가 갈색 버섯 갓·화분 분재로 나왔다).
 # 12/02: 'wind turbine' 추가 (wp03–05 먼 풍력발전기). 출처 세계 모드에 건물이 있으면 키프레임_연쇄.py 가 building·house 를 뺀다.
 NEG_STRUCT = ("building", "house")
 

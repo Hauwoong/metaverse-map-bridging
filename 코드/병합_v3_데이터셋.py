@@ -132,6 +132,10 @@ def main():
     ap.add_argument("--stride-b", type=int, default=1)
     ap.add_argument("--init-n", type=int, default=200000, help="구역마다 초기 점 최대 개수")
     ap.add_argument("--out", default="~/data/scenes_v3/M")
+    ap.add_argument("--sky-masks", default="~/data/sky_v3/mask", help="신경하늘.py mask 의 A·B 하늘 마스크")
+    ap.add_argument("--ground-tex", default=str(ROOT / "unity/out/ground_tex"), help="지면_텍스처.py project 의 <이름>_m.png")
+    ap.add_argument("--field", default=str(ROOT / "결과/v3/필드/대리세계/field.json"))
+    ap.add_argument("--sky-comp", default="화풍")
     a = ap.parse_args()
 
     import torch
@@ -140,6 +144,8 @@ def main():
     al = json.load(open(a.align, encoding="utf-8"))
     spec = json.load(open(a.spec, encoding="utf-8"))
     L = float(spec["terrain"]["path_x1"])
+    fld = json.load(open(a.field, encoding="utf-8"))
+    wsky = lambda x: float(np.interp(x, fld["x_m"], fld["w_comp_center"][a.sky_comp], left=1.0, right=0.0))
     out = Path(a.out).expanduser()
     if out.exists():
         shutil.rmtree(out)
@@ -147,7 +153,7 @@ def main():
     (out / "masks").mkdir()
     frames, pts, cols, stat = [], [], [], {}
 
-    def add(name, img_src, c2w, fx, fy, cx, cy, w, h, mask):
+    def add(name, img_src, c2w, fx, fy, cx, cy, w, h, mask, extra=None):
         ext = Path(img_src).suffix if not isinstance(img_src, np.ndarray) else ".png"
         ip, mp = f"images/{name}{ext}", f"masks/{name}.png"
         if isinstance(img_src, np.ndarray):
@@ -155,8 +161,18 @@ def main():
         else:
             shutil.copy(img_src, out / ip)
         Image.fromarray((mask * 255).astype(np.uint8)).save(out / mp)
-        frames.append({"file_path": ip, "mask_path": mp, "transform_matrix": c2w.tolist(),
-                       "fl_x": fx, "fl_y": fy, "cx": cx, "cy": cy, "w": int(w), "h": int(h)})
+        fr_ = {"file_path": ip, "mask_path": mp, "transform_matrix": c2w.tolist(),
+               "fl_x": fx, "fl_y": fy, "cx": cx, "cy": cy, "w": int(w), "h": int(h)}
+        # 12/03 gsplat 학습기(v3_gsplat_학습.py)용 — nerfstudio 는 모르는 키라 무시한다
+        for k_, v_ in (extra or {}).items():
+            if isinstance(v_, np.ndarray):
+                fn_ = f"extra/{name}_{k_}.png"
+                (out / "extra").mkdir(exist_ok=True)
+                Image.fromarray((v_ * 255).astype(np.uint8)).save(out / fn_)
+                fr_[k_] = fn_
+            else:
+                fr_[k_] = v_
+        frames.append(fr_)
 
     # ── A · B 실사 ──
     for sc, own, stride, ply in (("A", (-1e9, 0.0), a.stride_a, a.ply_a), ("B", (L, 1e9), a.stride_b, a.ply_b)):
@@ -165,7 +181,11 @@ def main():
         fr = scene_frames(r["run"], M, own, a.overlap_m, a.sky_m, stride, dev)
         keep = [f_ for f_ in fr if f_["mask"].mean() > 0.05]               # 거의 다 가려진 프레임은 뺀다
         for f_ in keep:
-            add(f"{sc}_{f_['src'].stem}", f_["src"], f_["c2w"], f_["fx"], f_["fy"], f_["cx"], f_["cy"], f_["w"], f_["h"], f_["mask"])
+            ex = {"world": sc, "w_sky": 1.0 if sc == "A" else 0.0}
+            skp = Path(a.sky_masks).expanduser() / sc / (f_["src"].stem + ".png")   # 신경하늘.py mask 의 Mask2Former 하늘
+            if skp.exists():
+                ex["sky_mask"] = np.asarray(Image.open(skp)) > 127
+            add(f"{sc}_{f_['src'].stem}", f_["src"], f_["c2w"], f_["fx"], f_["fy"], f_["cx"], f_["cy"], f_["w"], f_["h"], f_["mask"], ex)
         p, c = gaussian_points(ply, M, own, a.overlap_m, a.init_n, rng)
         pts.append(p)
         cols.append(c)
@@ -223,7 +243,15 @@ def main():
         c2w[:3, 1] = np.array([0, 0, 1.0])
         c2w[:3, 2] = -(R @ np.array([1.0, 0, 0]))
         c2w[:3, 3] = Cc
-        add(f"G_{n}", ip, c2w, f, f, W / 2, H / 2, W, H, m)
+        ex = {"world": "G", "w_sky": wsky(v["x"]), "sky_mask": prx_sky}
+        dpath = f"extra/G_{n}_depth.npy"                                    # 대리 z 깊이 (m, 0 = 하늘)
+        (out / "extra").mkdir(exist_ok=True)
+        np.save(out / dpath, dp.astype(np.float16))
+        ex["depth_path"] = dpath
+        gt_m = Path(a.ground_tex) / f"{n}_m.png"
+        if gt_m.exists():                                                   # 지면 텍스처 마스크 ∧ 일치 = 깊이 손실 자리
+            ex["ground_mask"] = (np.asarray(Image.open(gt_m)) > 127) & agree
+        add(f"G_{n}", ip, c2w, f, f, W / 2, H / 2, W, H, m, ex)
         img = np.asarray(Image.open(ip).convert("RGB"))
         sel = np.where((m & ~prx_sky).ravel())[0]
         if len(sel):

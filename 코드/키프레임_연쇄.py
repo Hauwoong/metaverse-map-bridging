@@ -189,6 +189,46 @@ def kind_masks(rd, n, pal, inp, tag, dilate=3, names=None):
     return res
 
 
+def sky_of(a, n, depth_n):
+    """신경 하늘 렌더 (신경하늘.py render → <sky-dir>/<n>.png) 와 대리 하늘 마스크 (깊이 0)."""
+    S = np.asarray(Image.open(Path(a.sky_dir) / f"{n}.png").convert("RGB"), np.float64)
+    return S, depth_n == 0
+
+
+def ground_of(a, n):
+    """지면 텍스처 투영 (지면_텍스처.py project → <ground-dir>/<n>.png, <n>_m.png)."""
+    G = np.asarray(Image.open(Path(a.ground_dir) / f"{n}.png").convert("RGB"), np.float64)
+    return G, np.asarray(Image.open(Path(a.ground_dir) / f"{n}_m.png")) > 127
+
+
+def sky_err(png, S, ps):
+    """생성 그림의 대리 하늘 화소가 신경 하늘에서 벗어난 정도 (화소값 평균 절대 차, 0–255)."""
+    if not ps.any():
+        return 0.0
+    g_ = np.asarray(Image.open(png).convert("RGB").resize((S.shape[1], S.shape[0]), Image.LANCZOS), np.float64)
+    return float(np.abs(g_[ps] - S[ps]).mean())
+
+
+def run_masked(wf, tag, n, warped, m, out, inp):
+    """옮긴 그림 + 화소별 강도 마스크로 Differential Diffusion 한 장 (정면 걸음과 같은 노드)."""
+    Image.fromarray(np.clip(warped, 0, 255).astype(np.uint8)).save(out / f"{n}_warp.png")
+    Image.fromarray((np.clip(m, 0, 1) * 255).astype(np.uint8)).save(out / f"{n}_mask.png")
+    shutil.copy(out / f"{n}_warp.png", inp / f"chain_{tag}_{n}_warp.png")
+    shutil.copy(out / f"{n}_mask.png", inp / f"chain_{tag}_{n}_mask.png")
+    wf |= {
+        "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{tag}_{n}_warp.png"}},
+        "imgM": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{tag}_{n}_mask.png"}},
+        "msk": {"class_type": "ImageToMask", "inputs": {"image": ["imgM", 0], "channel": "red"}},
+        "lat": {"class_type": "VAEEncode", "inputs": {"pixels": ["imgW", 0], "vae": ["ckpt", 2]}},
+        "nm": {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["lat", 0], "mask": ["msk", 0]}},
+        "dd": {"class_type": "DifferentialDiffusion", "inputs": {"model": wf["ks"]["inputs"]["model"]}},
+    }
+    wf["ks"]["inputs"]["model"] = ["dd", 0]
+    wf["ks"]["inputs"]["latent_image"] = ["nm", 0]
+    fn = kfgen.wait(kfgen.post(wf))[0]
+    shutil.copy(kfgen.COMFY_DIR / "output" / fn, out / f"{n}.png")
+
+
 def neg_for_world(wf, spec):
     """12/02: 출처 세계 모드에 건물이 있으면 전역 부정 프롬프트에서 building·house 를 뺀다 (건물 마스크 문장과 싸우지 않게)."""
     texts = spec.get("object_texts") or {}
@@ -231,13 +271,22 @@ def main():
     ap.add_argument("--kind-text", action="store_true",
                     help="T3: 종 분할(_kind.png)의 클래스마다 개체 문장을 그 영역에만 건다 (키프레임_생성.KIND_TEXT)")
     ap.add_argument("--kind-text-strength", type=float, default=1.0)
+    ap.add_argument("--sky-dir", default=None,
+                    help="12/02 문제 1 신경 하늘: 대리 세계 하늘(깊이 0) 화소를 이 폴더의 <이름>.png (신경하늘.py render) 로 채우고 "
+                         "--sky-strength 로만 다시 그린다. 하늘을 앞 그림에서 옮기지 않는다 (구름이 끝까지 실려 가던 것). wp00 도 하늘만 고친다")
+    ap.add_argument("--sky-strength", type=float, default=0.25, help="신경 하늘 화소의 다시 그리기 강도")
+    ap.add_argument("--ground-dir", default=None,
+                    help="12/02 문제 4 지면 텍스처: 지면 화소를 이 폴더의 <이름>.png·<이름>_m.png (지면_텍스처.py project) 에서 출발해 "
+                         "--ground-strength 로만 다시 그린다 (발밑이 앞 그림에서 늘어나 흐르지 않게, 모든 프레임이 같은 무늬)")
+    ap.add_argument("--ground-strength", type=float, default=0.4, help="지면 텍스처 화소의 다시 그리기 강도")
     ap.add_argument("--args-from", default=None,
                     help="이 태그(unity/out/kf/<태그>/params.json)의 연쇄 인자를 기본값으로 — 시험을 기준선과 같은 설정으로 돌린다. "
                          "tag·sides·sides-only·side-range·kind-text 는 가져오지 않고, 명령행에 쓴 값이 이긴다")
     a = ap.parse_args()
     if a.args_from:
         saved = json.load(open(Path(a.renders) / "kf" / a.args_from / "params.json"))["args"]
-        skip = {"tag", "sides", "sides_only", "side_range", "side_list", "kind_text", "kind_text_strength", "args_from", "renders", "spec"}
+        skip = {"tag", "sides", "sides_only", "side_range", "side_list", "kind_text", "kind_text_strength", "args_from", "renders", "spec",
+                "sky_dir", "sky_strength", "ground_dir", "ground_strength"}
         known = {act.dest for act in ap._actions}
         ap.set_defaults(**{k: v for k, v in saved.items() if k in known and k not in skip})
         a = ap.parse_args()
@@ -277,6 +326,28 @@ def main():
 
     k0 = cams[0]["k"]
     shutil.copy(rd / "kf" / a.base / f"wp{k0:02d}.png", out / f"wp{k0:02d}.png")
+    if a.sky_dir or a.ground_dir:                    # wp00 도 하늘·지면만 고친다 (나머지는 강도 0 — 그대로)
+        n0 = f"wp{k0:02d}"
+        src0 = np.asarray(Image.open(out / f"{n0}.png").convert("RGB").resize((W, H), Image.LANCZOS), np.float64)
+        m0 = np.zeros((H, W))
+        S, ps = (sky_of(a, n0, dep[n0]) if a.sky_dir else (None, np.zeros((H, W), bool)))
+        src0[ps] = S[ps] if S is not None else src0[ps]
+        m0[ps] = a.sky_strength
+        if a.ground_dir:
+            Gt, pg = ground_of(a, n0)
+            src0[pg] = Gt[pg]
+            m0[pg] = a.ground_strength
+        m0 = ndimage.gaussian_filter(m0, a.feather)
+        wf = kfgen.workflow(g, f"v3kf/{n0}_depth_cn.png", f"v3kf/{n0}_seg.png", cams[0]["w_mean"], f"v3kf_{a.tag}_{n0}", g.seed)
+        for src_, dst_ in ((rd / f"{n0}_depth_cn.png", f"{n0}_depth_cn.png"), (rd / f"{n0}_seg.png", f"{n0}_seg.png")):
+            shutil.copy(src_, inp / dst_)
+        if a.kind_text:
+            kfgen.add_kind_text(wf, kind_masks(rd, n0, pal, inp, a.tag, names=spec.get("object_texts")),
+                                a.kind_text_strength, spec.get("object_texts"))
+        neg_for_world(wf, spec)
+        run_masked(wf, a.tag, n0, src0, m0, out, inp)
+        print(f"{n0} 하늘·지면만 고침 (하늘 {ps.mean():.0%}" + (f", 하늘 오차 {sky_err(out / f'{n0}.png', S, ps):.1f}" if S is not None else "")
+              + (f", 지면 {pg.mean():.0%}" if a.ground_dir else "") + ")", flush=True)
     tiles = [("A 출구 (3DGS)", Image.open(rd / "ends" / "A_tail.png")),
              (f"wp{k0:02d} ({a.base})", Image.open(out / f"wp{k0:02d}.png"))]
     stats = []
@@ -316,6 +387,19 @@ def main():
         warped[sky] = src[sky]
         vis = vis | sky
         mag = np.where(sky, 1.0, mag)
+        ps = None
+        if a.sky_dir:                                   # 신경 하늘: 대리 하늘 화소는 앞 그림이 아니라 하늘 모델에서
+            S, ps = sky_of(a, kb, dep[kb])
+            warped[ps] = S[ps]
+            vis = vis | ps
+            mag = np.where(ps, 1.0, mag)
+            sky = ps
+        pg = None
+        if a.ground_dir:                                # 지면 텍스처: 지면 화소는 세계 좌표 텍스처 투영에서
+            Gt, pg = ground_of(a, kb)
+            warped[pg] = Gt[pg]
+            vis = vis | pg
+            mag = np.where(pg, 1.0, mag)
 
         # 빈 곳은 가장 가까운 옮긴 화소로 채워 둔다 (강도 1.0 이라 내용은 다시 그려지고, 색 출발점만 준다)
         if vis.any():
@@ -331,6 +415,12 @@ def main():
             stretch = mag
         t = np.clip((stretch - a.mag_lo) / (a.mag_hi - a.mag_lo), 0, 1)
         m = np.where(vis, a.keep + (a.stretch - a.keep) * t, 1.0)
+        if ps is not None:
+            m = np.where(ps, a.sky_strength, m)
+            stretch = np.where(ps, 1.0, stretch)
+        if pg is not None:
+            m = np.where(pg, a.ground_strength, m)
+            stretch = np.where(pg, 1.0, stretch)
         m = np.where(vis, ndimage.gaussian_filter(m, a.feather), 1.0)   # 빈 곳은 1 로 두고, 보존 영역만 경계를 부드럽게
         # 강도 m 으로 다시 그린 화소는 그만큼 새것이 된다: 누적^(1−m) — m=1 이면 1 로, m=0 이면 그대로
         cum[kb] = np.where(vis, np.maximum(stretch, 1.0) ** (1.0 - m), 1.0)
@@ -364,10 +454,12 @@ def main():
              "mask_mean": float(m.mean()),
              "cum_med": float(np.median(stretch[vis])) if vis.any() else 0,
              "cum_p90": float(np.percentile(stretch[vis], 90)) if vis.any() else 0}
+        if ps is not None:
+            s["sky_err"] = sky_err(out / f"{n}.png", S, ps)
         stats.append(s)
         if "k" in cb:                                # 줄 그림에는 웨이포인트만
             tiles.append((f"{n} w={cb['w_mean']:.2f}", Image.open(out / f"{n}.png")))
-        print(f"{n} 옮김 {s['vis']:.0%} (하늘 {s['sky']:.0%}) 축척 {scale:.2f} 일치 {s['agree_a'] if s['agree_a'] is None else round(s['agree_a'], 2)} 확대 {s['mag_med']:.2f} 누적 {s['cum_med']:.2f}/{s['cum_p90']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
+        print(f"{n} 옮김 {s['vis']:.0%} (하늘 {s['sky']:.0%}) 축척 {scale:.2f} 일치 {s['agree_a'] if s['agree_a'] is None else round(s['agree_a'], 2)} 확대 {s['mag_med']:.2f} 누적 {s['cum_med']:.2f}/{s['cum_p90']:.2f} 평균강도 {s['mask_mean']:.2f}" + (f" 하늘오차 {s['sky_err']:.1f}" if 'sky_err' in s else "") + f"  ({time.time() - t0:.0f}s)", flush=True)
     tiles.append(("B 입구 (3DGS)", Image.open(rd / "ends" / "B_head.png")))
 
     kfgen_tiles_sheet(tiles, out / "strip.jpg")
@@ -463,11 +555,27 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
             sid[new] = j
             vis |= new
             cover.append(float(new.mean()))
+        ps = None
+        if a.sky_dir:                                   # 신경 하늘: 대리 하늘 화소는 출처 그림이 아니라 하늘 모델에서
+            S, ps = sky_of(a, n, depth(n))
+            warped[ps], stretch[ps], sky = S[ps], 1.0, ps
+            vis |= ps
+            sid[ps] = -1                                # 하늘 경계는 출처 이음선 띠로 세지 않는다
+        pg = None
+        if a.ground_dir:
+            Gt, pg = ground_of(a, n)
+            warped[pg], stretch[pg] = Gt[pg], 1.0
+            vis |= pg
+            sid[pg] = -1
         if vis.any():
             idx = ndimage.distance_transform_edt(~vis, return_distances=False, return_indices=True)
             warped = warped[idx[0], idx[1]]
         t = np.clip((stretch - a.mag_lo) / (a.mag_hi - a.mag_lo), 0, 1)
         m = np.where(vis, a.keep + (a.stretch - a.keep) * t, 1.0)
+        if ps is not None:
+            m = np.where(ps, a.sky_strength, m)
+        if pg is not None:
+            m = np.where(pg, a.ground_strength, m)
         if a.side_seam > 0:
             # 출처가 바뀌는 경계 양쪽 띠는 a.side_seam 강도 이상으로 다시 그린다 (보존된 두 그림이 칼로 자른 듯 붙지 않게)
             edge = np.zeros((H, W), bool)
@@ -503,9 +611,11 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
         prev[tag_] = n
         s = {"view": n, "sources": srcs, "cover": cover, "gain": gains, "vis": float(vis.mean()), "sky": float(sky.mean()),
              "cum_med": float(np.median(stretch[vis])) if vis.any() else 0, "mask_mean": float(m.mean())}
+        if ps is not None:
+            s["sky_err"] = sky_err(out / f"{n}.png", S, ps)
         stats.append(s)
         print(f"{n} 옮김 {s['vis']:.0%} (정면 {cover[0]:.0%}" + (f", 직전 옆 {cover[1]:.0%}" if len(cover) > 1 else "")
-              + f", 하늘 {s['sky']:.0%}) 누적 {s['cum_med']:.2f} 평균강도 {s['mask_mean']:.2f}  ({time.time() - t0:.0f}s)", flush=True)
+              + f", 하늘 {s['sky']:.0%}) 누적 {s['cum_med']:.2f} 평균강도 {s['mask_mean']:.2f}" + (f" 하늘오차 {s['sky_err']:.1f}" if 'sky_err' in s else "") + f"  ({time.time() - t0:.0f}s)", flush=True)
 
     rows = []                                           # 확인용: 웨이포인트마다 좌 | 정면 | 우
     for c in spec["cameras"]:

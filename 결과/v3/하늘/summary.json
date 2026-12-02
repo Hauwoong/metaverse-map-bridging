@@ -1,0 +1,31 @@
+{
+ "holdout": {
+  "A": {
+   "holdout_px": 174566,
+   "psnr": 14.598702326514,
+   "psnr_mean_color": 14.414830469912141,
+   "psnr_exposure_matched": 16.316306632008406
+  },
+  "B": {
+   "holdout_px": 2370731,
+   "psnr": 30.214096684243476,
+   "psnr_mean_color": 20.246939688040797,
+   "psnr_exposure_matched": 35.029848555424984
+  }
+ },
+ "args": {
+  "cmd": "train",
+  "C": 8,
+  "steps": 6000,
+  "batch": 65536,
+  "lr_grid": 0.02,
+  "lr_mlp": 0.002,
+  "tv": 0.01,
+  "decay": 0.001,
+  "a_levels": 1,
+  "min_luma": 0.5,
+  "pe": 3,
+  "expo_reg": 0.01,
+  "hold": 8
+ }
+}
