@@ -33,6 +33,10 @@ PROMPT_A = ("photo of a footpath on a coastal hillside under cypress and eucalyp
             "fallen leaves on bare earth, dappled sunlight, sunny day, realistic, 35mm photo")
 PROMPT_B = ("photo of a wide white sand beach on a sunny day, a few small palm trees and low shrubs, "
             "clear deep blue sky, bright sunlight, realistic, 35mm photo")
+# 12/03 혼종 재시험 A (--bg-prompt): 전역 문장에서 개체 단어(cypress·eucalyptus·palm trees·shrubs)를 뺀 것.
+PROMPT_A_BG = ("photo of a footpath on a coastal hillside, dry golden grass and "
+               "fallen leaves on bare earth, dappled sunlight, sunny day, realistic, 35mm photo")
+PROMPT_B_BG = "photo of a wide white sand beach on a sunny day, clear deep blue sky, bright sunlight, realistic, 35mm photo"
 # 12/01 T3: 개체별 마스크 텍스트 — 종 분할(<이름>_kind.png)의 ADE 클래스마다 이 문장을 그 영역에만 건다.
 # 전역 문장(A·B 를 w 로 섞은 것)은 하늘·지면 분위기를 맡고, 개체의 종은 이 문장이 정한다 (섞지 않는다).
 # 12/02: 문장은 식생_클래스.json 의 text (ADE 클래스 → 문장)
@@ -116,11 +120,14 @@ def workflow(a, depth_name, seg_name, w, prefix, seed):
     return wf
 
 
-def add_kind_text(wf, masks, strength=1.0, texts=None):
+def add_kind_text(wf, masks, strength=1.0, texts=None, bg=None):
     """T3: masks = {종 분할 이름: ComfyUI input 안 마스크 그림 이름}. 이름마다 문장을 그 영역에만 걸고
     전역 섞은 조건('mix')과 합친다 — 이후 ControlNet·KSampler 가 'mix' 대신 합친 조건을 받는다.
-    texts: 12/02 출처 세계 모드 — 사양의 object_texts ('tree@B' → B 의 둥근 나무 문장). 없으면 ADE 클래스 → KIND_TEXT."""
-    cur = ["mix", 0]
+    texts: 12/02 출처 세계 모드 — 사양의 object_texts ('tree@B' → B 의 둥근 나무 문장). 없으면 ADE 클래스 → KIND_TEXT.
+    bg: 12/03 혼종 재시험 B (--kind-text-exclusive) — 개체 마스크 바깥 마스크 그림 이름. 주면 전역 조건을 그 영역에만 걸어
+    개체 위에는 그 개체 문장만 남는다. 없으면 전역 조건이 화면 전체에 걸린 채 개체 문장이 더해진다."""
+    first = ["mix_bg", 0] if bg and masks else ["mix", 0]
+    cur = first
     for name, img in masks.items():
         k = name.replace("@", "_")                   # 노드 이름
         text = (texts or KIND_TEXT)[name]
@@ -131,12 +138,17 @@ def add_kind_text(wf, masks, strength=1.0, texts=None):
                          "strength": float(strength), "set_cond_area": "default"}}
         wf[f"kx_{k}"] = {"class_type": "ConditioningCombine", "inputs": {"conditioning_1": cur, "conditioning_2": [f"kc_{k}", 0]}}
         cur = [f"kx_{k}", 0]
-    if cur == ["mix", 0]:
+    if cur == first:
         return wf
     for node in wf.values():                         # 'mix' 를 받던 곳(apD/apS/ks positive)을 합친 조건으로
         for key, v in node["inputs"].items():
             if v == ["mix", 0] and not node["class_type"] == "ConditioningCombine":
                 node["inputs"][key] = cur
+    if first[0] == "mix_bg":                         # 위 바꿔 끼우기 뒤에 만든다 — 이 노드는 'mix' 를 그대로 받아야 한다
+        wf["bg_i"] = {"class_type": "LoadImage", "inputs": {"image": bg}}
+        wf["bg_m"] = {"class_type": "ImageToMask", "inputs": {"image": ["bg_i", 0], "channel": "red"}}
+        wf["mix_bg"] = {"class_type": "ConditioningSetMask", "inputs": {"conditioning": ["mix", 0], "mask": ["bg_m", 0],
+                        "strength": 1.0, "set_cond_area": "default"}}
     return wf
 
 

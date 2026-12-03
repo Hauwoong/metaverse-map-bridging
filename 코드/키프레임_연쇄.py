@@ -167,7 +167,7 @@ def splat_forward(da, Ca, Cb, f, W, H, fill=5):
     return db
 
 
-def kind_masks(rd, n, pal, inp, tag, dilate=3, names=None):
+def kind_masks(rd, n, pal, inp, tag, dilate=3, names=None, with_bg=False):
     """T3: 종 분할 <n>_kind.png 에서 식생 클래스(식생_클래스.json 의 ade)마다 마스크 그림을 만들어 ComfyUI input 에 둔다.
     면적 0.2 % 미만 클래스는 건너뛴다. 반환 = {클래스: input 안 이름}.
     names: 12/02 출처 세계 모드 — 사양 object_texts 의 이름 ('tree@A', 'tree@B', 'plant' 피복 …)."""
@@ -176,6 +176,7 @@ def kind_masks(rd, n, pal, inp, tag, dilate=3, names=None):
         raise SystemExit(f"{kp} 가 없다 — 12/01 빌더로 다시 렌더해야 _kind.png 가 나온다")
     seg = np.asarray(Image.open(kp).convert("RGB")).astype(np.int16)
     res = {}
+    union = np.zeros(seg.shape[:2], bool)
     for k in (names or kfgen.veg.ADE_NAMES):
         if k not in pal:
             continue
@@ -186,7 +187,26 @@ def kind_masks(rd, n, pal, inp, tag, dilate=3, names=None):
         name = f"chain_{tag}_{n}_kind_{k.replace('@', '_')}.png"
         Image.fromarray((m * 255).astype(np.uint8)).convert("RGB").save(inp / name)
         res[k] = f"v3kf/{name}"
-    return res
+        union |= m
+    if not with_bg:
+        return res
+    name = f"chain_{tag}_{n}_kind_bg.png"
+    Image.fromarray((~union * 255).astype(np.uint8)).convert("RGB").save(inp / name)
+    return res, (f"v3kf/{name}" if res else None)
+
+
+def text_cond(a, wf, spec, rd, n, pal, inp):
+    """한 뷰의 문장 조건: --bg-prompt (전역 문장에서 개체 단어 빼기), --kind-text (개체 마스크 문장),
+    --kind-text-exclusive (개체 영역에서 전역 문장 빼기)."""
+    if a.bg_prompt:
+        wf["tA"]["inputs"]["text"] = kfgen.PROMPT_A_BG
+        wf["tB"]["inputs"]["text"] = kfgen.PROMPT_B_BG
+    if not a.kind_text:
+        return
+    texts = spec.get("object_texts")
+    res = kind_masks(rd, n, pal, inp, a.tag, names=texts, with_bg=a.kind_text_exclusive)
+    masks, bg = res if a.kind_text_exclusive else (res, None)
+    kfgen.add_kind_text(wf, masks, a.kind_text_strength, texts, bg=bg)
 
 
 def sky_of(a, n, depth_n):
@@ -271,6 +291,10 @@ def main():
     ap.add_argument("--kind-text", action="store_true",
                     help="T3: 종 분할(_kind.png)의 클래스마다 개체 문장을 그 영역에만 건다 (키프레임_생성.KIND_TEXT)")
     ap.add_argument("--kind-text-strength", type=float, default=1.0)
+    ap.add_argument("--kind-text-exclusive", action="store_true",
+                    help="12/03 혼종 재시험 B: 전역 문장을 개체 마스크 바깥에만 건다 (--kind-text 와 함께)")
+    ap.add_argument("--bg-prompt", action="store_true",
+                    help="12/03 혼종 재시험 A: 전역 A·B 문장에서 개체 단어를 뺀다 (키프레임_생성.PROMPT_A_BG·B_BG)")
     ap.add_argument("--sky-dir", default=None,
                     help="12/02 문제 1 신경 하늘: 대리 세계 하늘(깊이 0) 화소를 이 폴더의 <이름>.png (신경하늘.py render) 로 채우고 "
                          "--sky-strength 로만 다시 그린다. 하늘을 앞 그림에서 옮기지 않는다 (구름이 끝까지 실려 가던 것). wp00 도 하늘만 고친다")
@@ -281,16 +305,19 @@ def main():
     ap.add_argument("--ground-strength", type=float, default=0.4, help="지면 텍스처 화소의 다시 그리기 강도")
     ap.add_argument("--args-from", default=None,
                     help="이 태그(unity/out/kf/<태그>/params.json)의 연쇄 인자를 기본값으로 — 시험을 기준선과 같은 설정으로 돌린다. "
-                         "tag·sides·sides-only·side-range·kind-text 는 가져오지 않고, 명령행에 쓴 값이 이긴다")
+                         "tag·sides·sides-only·side-range·kind-text·kind-text-exclusive·bg-prompt 는 가져오지 않고, 명령행에 쓴 값이 이긴다")
     a = ap.parse_args()
     if a.args_from:
         saved = json.load(open(Path(a.renders) / "kf" / a.args_from / "params.json"))["args"]
-        skip = {"tag", "sides", "sides_only", "side_range", "side_list", "kind_text", "kind_text_strength", "args_from", "renders", "spec",
+        skip = {"tag", "sides", "sides_only", "side_range", "side_list", "kind_text", "kind_text_strength", "kind_text_exclusive", "bg_prompt", "args_from", "renders", "spec",
                 "sky_dir", "sky_strength", "ground_dir", "ground_strength"}
         known = {act.dest for act in ap._actions}
         ap.set_defaults(**{k: v for k, v in saved.items() if k in known and k not in skip})
         a = ap.parse_args()
         print("인자 (--args-from", a.args_from + "):", {k: v for k, v in vars(a).items() if k in saved and k not in skip})
+
+    if a.kind_text_exclusive and not a.kind_text:
+        ap.error("--kind-text-exclusive 는 --kind-text 와 함께 쓴다")
 
     rd = Path(a.renders)
     g = argparse.Namespace(**json.load(open(rd / "kf" / a.base / "params.json")))
@@ -341,9 +368,7 @@ def main():
         wf = kfgen.workflow(g, f"v3kf/{n0}_depth_cn.png", f"v3kf/{n0}_seg.png", cams[0]["w_mean"], f"v3kf_{a.tag}_{n0}", g.seed)
         for src_, dst_ in ((rd / f"{n0}_depth_cn.png", f"{n0}_depth_cn.png"), (rd / f"{n0}_seg.png", f"{n0}_seg.png")):
             shutil.copy(src_, inp / dst_)
-        if a.kind_text:
-            kfgen.add_kind_text(wf, kind_masks(rd, n0, pal, inp, a.tag, names=spec.get("object_texts")),
-                                a.kind_text_strength, spec.get("object_texts"))
+        text_cond(a, wf, spec, rd, n0, pal, inp)
         neg_for_world(wf, spec)
         run_masked(wf, a.tag, n0, src0, m0, out, inp)
         print(f"{n0} 하늘·지면만 고침 (하늘 {ps.mean():.0%}" + (f", 하늘 오차 {sky_err(out / f'{n0}.png', S, ps):.1f}" if S is not None else "")
@@ -434,9 +459,7 @@ def main():
 
         wf = kfgen.workflow(g, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", cb["w_mean"], f"v3kf_{a.tag}_{n}",
                             g.seed + i * a.seed_step)
-        if a.kind_text:
-            kfgen.add_kind_text(wf, kind_masks(rd, n, pal, inp, a.tag, names=spec.get("object_texts")),
-                                a.kind_text_strength, spec.get("object_texts"))
+        text_cond(a, wf, spec, rd, n, pal, inp)
         neg_for_world(wf, spec)
         wf |= {
             "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_warp.png"}},
@@ -592,9 +615,7 @@ def side_pass(a, g, spec, rd, out, inp, W, H, f, pal, fov_x):
             shutil.copy(src_, inp / dst_)
         wf = kfgen.workflow(g, f"v3kf/{n}_depth_cn.png", f"v3kf/{n}_seg.png", b["w_mean"], f"v3kf_{a.tag}_{n}",
                             g.seed + 5000 + order[n] * a.seed_step)
-        if a.kind_text:
-            kfgen.add_kind_text(wf, kind_masks(rd, n, pal, inp, a.tag, names=spec.get("object_texts")),
-                                a.kind_text_strength, spec.get("object_texts"))
+        text_cond(a, wf, spec, rd, n, pal, inp)
         neg_for_world(wf, spec)
         wf |= {
             "imgW": {"class_type": "LoadImage", "inputs": {"image": f"v3kf/chain_{a.tag}_{n}_warp.png"}},
