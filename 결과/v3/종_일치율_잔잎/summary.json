@@ -1,0 +1,135 @@
+{
+ "args": {
+  "tag": [
+   "AB=hyb_AB:unity/out/hyb_kind",
+   "lumpy=hyb_lumpy:unity/out/lumpy_kind",
+   "fine=hyb_fine:unity/out/fine_kind"
+  ],
+  "renders": "unity/out",
+  "spec": "unity/ProxyWorld/Assets/StreamingAssets/proxy_world.json",
+  "views": "sides",
+  "range": [
+   4,
+   8
+  ],
+  "model": "nvidia/segformer-b5-finetuned-ade-640-640",
+  "erode": 2,
+  "min_area": 400,
+  "purity": 0.7,
+  "out": "결과/v3/종_일치율_잔잎",
+  "device": null
+ },
+ "summary": {
+  "AB": {
+   "views": 28,
+   "by_kind": {
+    "tree": {
+     "px": 2741660,
+     "veg": 2187170,
+     "hit": 1218993,
+     "comps": 133,
+     "hybrid": 17,
+     "wrong": 40
+    },
+    "palm": {
+     "px": 240507,
+     "veg": 175446,
+     "hit": 141805,
+     "comps": 95,
+     "hybrid": 11,
+     "wrong": 14
+    },
+    "plant": {
+     "px": 932979,
+     "veg": 426091,
+     "hit": 413313,
+     "comps": 117,
+     "hybrid": 0,
+     "wrong": 3
+    },
+    "building": {
+     "px": 1575378,
+     "veg": 1517936,
+     "hit": 1505097,
+     "comps": 64,
+     "hybrid": 1,
+     "wrong": 1
+    }
+   }
+  },
+  "lumpy": {
+   "views": 28,
+   "by_kind": {
+    "tree": {
+     "px": 2698077,
+     "veg": 2281089,
+     "hit": 1537134,
+     "comps": 135,
+     "hybrid": 16,
+     "wrong": 38
+    },
+    "palm": {
+     "px": 235790,
+     "veg": 181371,
+     "hit": 143574,
+     "comps": 96,
+     "hybrid": 21,
+     "wrong": 10
+    },
+    "plant": {
+     "px": 983023,
+     "veg": 474810,
+     "hit": 404440,
+     "comps": 112,
+     "hybrid": 1,
+     "wrong": 0
+    },
+    "building": {
+     "px": 1594970,
+     "veg": 1565499,
+     "hit": 1551348,
+     "comps": 58,
+     "hybrid": 1,
+     "wrong": 0
+    }
+   }
+  },
+  "fine": {
+   "views": 28,
+   "by_kind": {
+    "tree": {
+     "px": 2732051,
+     "veg": 2259380,
+     "hit": 1609263,
+     "comps": 133,
+     "hybrid": 10,
+     "wrong": 47
+    },
+    "palm": {
+     "px": 239555,
+     "veg": 165072,
+     "hit": 129084,
+     "comps": 95,
+     "hybrid": 14,
+     "wrong": 13
+    },
+    "plant": {
+     "px": 983023,
+     "veg": 436317,
+     "hit": 392331,
+     "comps": 112,
+     "hybrid": 1,
+     "wrong": 1
+    },
+    "building": {
+     "px": 1575378,
+     "veg": 1544474,
+     "hit": 1531177,
+     "comps": 64,
+     "hybrid": 4,
+     "wrong": 1
+    }
+   }
+  }
+ }
+}

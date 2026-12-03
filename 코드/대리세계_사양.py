@@ -229,6 +229,49 @@ def round_tree_parts(base, rng, H, crown):
     return parts
 
 
+def _lumps_on(c, axis, fwd, size, rng, n, s_lo, s_hi, core=0.75, zmin=-1.0):
+    """12/04 --lumpy: 매끈한 타원체 하나를 '안쪽 닫힌 덩어리 + 겉의 작은 잎 덩어리 n 개' 로 바꾼다.
+    가까이서 매끈한 타원체는 깊이 조건에서 풍선 면이 돼 '거대한 잎 한 장'·'선인장' 으로 그려졌다 (hyb_* wp07_L·wp05_L).
+    덩어리 지름 = 타원체 반지름 × U(s_lo, s_hi), 중심은 겉면(0.8~0.95) 위, zmin = 아래쪽 한계 (단위 구 z)."""
+    a = _unit(np.asarray(axis, float))
+    f = _unit(np.asarray(fwd, float) - np.dot(fwd, a) * a)
+    s = np.cross(a, f)
+    rw, rh, rf = size[0] / 2, size[1] / 2, size[2] / 2      # s·a·f 방향 반지름
+    parts = [_part("ell", c, a, f, (size[0] * core, size[1] * core, size[2] * core))]
+    rm = (rw + rh + rf) / 3
+    for _ in range(n):
+        d = _unit(rng.normal(size=3))
+        if d[2] < zmin:
+            d[2] = -d[2]
+        r_ = rng.uniform(0.8, 0.95)
+        p = c + (s * d[0] * rw + a * d[2] * rh + f * d[1] * rf) * r_
+        dia = 2 * rm * rng.uniform(s_lo, s_hi)
+        ax = _unit(a + rng.normal(scale=0.4, size=3))
+        parts.append(_part("ell", p, ax, _perp(ax, rng), (dia, dia * rng.uniform(0.7, 1.0), dia * rng.uniform(0.8, 1.1))))
+    return parts
+
+
+def lumpy(parts, kind, rng):
+    """12/04 --lumpy: 둥근 나무(round_tree)·덤불(shrub) 의 타원체를 울퉁불퉁하게. 줄기(cyl)는 그대로.
+    rng 는 개체 자리로 시드한 따로 난수라 세계 배치(주 난수 소비)는 --lumpy 없을 때와 같다."""
+    out = []
+    ells = [p for p in parts if p["kind"] == "ell"]
+    for p in parts:
+        if p["kind"] != "ell":
+            out.append(p)
+            continue
+        c = np.array([p["cx"], p["cy"], p["cz"]])
+        ax, fw = np.array([p["ax"], p["ay"], p["az"]]), np.array([p["fx"], p["fy"], p["fz"]])
+        size = (p["sx"], p["sy"], p["sz"])
+        if kind == "round_tree":
+            if p is not ells[0]:
+                continue                                     # 가장자리 큰 덩어리는 버리고 가운데 덩어리 겉을 잎 덩어리로 덮는다
+            out += _lumps_on(c, ax, fw, size, rng, int(rng.integers(40, 56)), 0.28, 0.42, core=0.8, zmin=-0.6)
+        else:                                                # shrub: 덩어리마다
+            out += _lumps_on(c, ax, fw, size, rng, int(rng.integers(8, 13)), 0.35, 0.55, core=0.75, zmin=-0.2)
+    return out
+
+
 def palm_dense_parts(base, rng, H, crown):
     """B 해변의 야자 (12/02, B overlay): 휜 줄기 + 촘촘한 수관 — 잎자루 12~18 개, 두 겹(위로 뻗는 것·처진 것),
     폭 0.9~1.4 m·두께 0.12 m, 길이 = crown·H. 11/30 palm_parts (7~10 개, 두께 0.06 m) 는 분할에서 가는 선 몇 개라
@@ -412,6 +455,9 @@ def origin_world(a, x, y, dx, Z, C, ground, ground_classes, rho, env_get, at, rn
                 parts, H = shrub_parts(p3, rng)
             else:
                 raise SystemExit(f"모양 생성기 '{v['shape']}' 가 없다 ({kind}@{o})")
+            if v["shape"] in ("round_tree", "shrub") and v["shape"] in a.lumpy.split(","):
+                lr = np.random.default_rng([a.seed, 4242, int(round(px * 100)) & 0x7fffffff, int(round(py * 100)) & 0x7fffffff])
+                parts = lumpy(parts, v["shape"], lr)
             px_, py_ = px, py
         trees.append({"x": float(px_), "y": float(py_), "z": float(at(Z, px_, py_)), "w": float(wo), "height": float(H),
                       "kind": kind, "world": o, "seg": ade, "kind_seg": veg.variant_name(ade, o), "parts": parts})
@@ -465,6 +511,10 @@ def main():
                          "--kinds·--share·--kind-seg·--tree-h-min 은 쓰지 않는다")
     ap.add_argument("--oshare", action="append", default=[], metavar="KIND@W=P",
                     help="출처 세계 모드: 세계 W 개체 중 KIND 확률을 P 로 고정 (예: building@B=0.1)")
+    ap.add_argument("--lumpy", nargs="?", const="round_tree,shrub", default="",
+                    help="12/04 출처 세계 모드: 모양(쉼표, round_tree·shrub) 의 타원체를 작은 잎 덩어리로 덮는다 (매끈한 타원체 → "
+                         "'거대한 잎'·'선인장'). 값 없이 = 둘 다. 배치는 그대로 (덩어리는 자리로 시드한 따로 난수). "
+                         "hyb_lumpy: A 덤불은 좋아졌고 B 둥근 나무는 덩어리마다 큰 잎이 돼 나빠졌다 → --lumpy shrub")
     a = ap.parse_args()
 
     from scipy.ndimage import zoom
